@@ -18,6 +18,9 @@ jobs:
   # Without this, release publishes whatever is on main, linted or not.
   validate:
     uses: ./.github/workflows/validate.yml
+    permissions:
+      actions: write
+      contents: read
 
   # A library ships as a git tag, so the only thing that must hold is that the
   # tagged commit is green. Publishing a broken tag is unfixable: the module
