@@ -120,7 +120,31 @@ automatically right.
   browser launcher, and `goapiauth/clientid`, which imports nothing, for the
   client-id prefix the API's verifier checks. This is the credential path, so
   an addition here is classified by what it can reach, and what was accepted is
-  written down, as the next two rules do.
+  written down, as the five rules after this one do.
+- **`go-keyring` reaches the OS credential store, one entry per client id.** It
+  is called only through `osKeyring` in `store.go`, under the product's
+  `KeyringService`. Each entry holds one stored token as JSON: the access,
+  refresh and id tokens. It talks to Keychain through `/usr/bin/security` on
+  macOS, to the Secret Service over D-Bus on Linux, and to Credential Manager
+  on Windows. On Linux it may start `dbus-launch` when no session bus runs. It
+  is the one Go route to all three stores behind one API with no cgo. The
+  alternative is the mode-600 file, which is kept only as the fallback for a
+  host with no keyring. If it egressed, it would leak that product's refresh
+  token. The grant then belongs to whoever holds the token until the provider
+  revokes it.
+- **`x/oauth2` reaches the issuer's token and device authorization endpoints.**
+  Every request it makes goes through the client that `withClient` puts on the
+  context, so the timeout bounds each one. It runs the device grant, the
+  refresh and the client-credentials grant. Hand-rolling those would mean
+  re-deriving RFC 8628 polling and RFC 6749 error handling on the credential
+  path. It is maintained by the Go team and adds no module to `go.mod` beyond
+  itself. If it egressed, it would leak each token that passes through it,
+  and a service client's secret. That is everything this package holds.
+- **`gofrs/flock` reaches one file, `<client id>.refresh.lock`, in the state
+  directory.** It takes an advisory lock on that file and writes nothing in
+  it. It is what makes the refresh lock work on Windows as well as on Unix. It
+  holds no token and no secret. A defect in it lets two refreshes race, which
+  costs one login, as the lock rule above says.
 - **`pkg/browser` reaches only the URL handed to `OpenURL`.** It runs
   `xdg-open`, `x-www-browser` or `www-browser`, `open` on macOS, or
   `ShellExecute` on Windows, with that URL as the one argument. It has no
