@@ -120,6 +120,24 @@ type loginKeys struct {
 	ClientID string `toml:"client_id,omitempty"`
 }
 
+// loginKey is one of the keys loginKeys holds: its name in the config file,
+// the Setting a Deployment holds it in, and the field of loginKeys that holds
+// it. The name matches the field's toml tag.
+type loginKey struct {
+	name    string
+	setting func(*Deployment) *Setting
+	value   func(*loginKeys) *string
+}
+
+// loginKeysInOrder is every login key, in the order each is checked and
+// printed. Every site that walks the keys reads this list. api is first,
+// because a CLI handed its tokens still needs it and needs no other.
+var loginKeysInOrder = []loginKey{
+	{"api", func(d *Deployment) *Setting { return &d.API }, func(k *loginKeys) *string { return &k.API }},
+	{"issuer", func(d *Deployment) *Setting { return &d.Issuer }, func(k *loginKeys) *string { return &k.Issuer }},
+	{"client_id", func(d *Deployment) *Setting { return &d.ClientID }, func(k *loginKeys) *string { return &k.ClientID }},
+}
+
 // protectedResourceMetadata is the part of an RFC 9728 document login reads.
 type protectedResourceMetadata struct {
 	Resource             string   `json:"resource"`
@@ -183,27 +201,21 @@ func LoadDeploymentFrom(ctx context.Context, product, path, api string) (Deploym
 	if err != nil {
 		return Deployment{Path: path}, err
 	}
-	d := Deployment{
-		Path:         path,
-		API:          fromFile(file.API, path),
-		Issuer:       fromFile(file.Issuer, path),
-		ClientID:     fromFile(file.ClientID, path),
-		TokenCommand: NewTokenCommand(file.TokenCommand...),
+	d := Deployment{Path: path, TokenCommand: NewTokenCommand(file.TokenCommand...)}
+	for _, key := range loginKeysInOrder {
+		*key.setting(&d) = fromFile(*key.value(&file.loginKeys), path)
 	}
 	if api != "" {
 		d.API = Setting{Value: api, Source: SourceCommandLine}
 	}
 
-	required := []struct {
-		name string
-		set  Setting
-	}{{"api", d.API}, {"issuer", d.Issuer}, {"client_id", d.ClientID}}
+	required := loginKeysInOrder
 	if d.HandsTokens() {
 		required = required[:1]
 	}
 	var missing []string
 	for _, key := range required {
-		if key.set.Value == "" {
+		if key.setting(&d).Value == "" {
 			missing = append(missing, key.name)
 		}
 	}
@@ -400,14 +412,11 @@ func (d Deployment) Save() error {
 // the config file supplied.
 func (d Deployment) unsaved(current configFile) loginKeys {
 	var missing loginKeys
-	if current.API == "" && d.API.Source != SourceFile {
-		missing.API = d.API.Value
-	}
-	if current.Issuer == "" && d.Issuer.Source != SourceFile {
-		missing.Issuer = d.Issuer.Value
-	}
-	if current.ClientID == "" && d.ClientID.Source != SourceFile {
-		missing.ClientID = d.ClientID.Value
+	for _, key := range loginKeysInOrder {
+		set := key.setting(&d)
+		if *key.value(&current.loginKeys) == "" && set.Source != SourceFile {
+			*key.value(&missing) = set.Value
+		}
 	}
 	return missing
 }
@@ -449,15 +458,13 @@ func symlinkOnPath(path string) string {
 // where the CLI is pointed.
 func WriteDeployment(w io.Writer, d Deployment) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	for _, row := range []struct {
-		key string
-		set Setting
-	}{{"api", d.API}, {"issuer", d.Issuer}, {"client_id", d.ClientID}} {
-		value := row.set.Value
+	for _, key := range loginKeysInOrder {
+		set := key.setting(&d)
+		value := set.Value
 		if value == "" {
 			value = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\n", row.key, value, row.set.describeSource())
+		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\n", key.name, value, set.describeSource())
 	}
 	if d.HandsTokens() {
 		_, _ = fmt.Fprintf(tw, "  token_command\t%s\t(config file)\n", d.TokenCommand)
@@ -518,10 +525,8 @@ func readConfigFile(path string) (configFile, error) {
 	if err != nil {
 		return file, fmt.Errorf("read %s: %w", path, err)
 	}
-	for _, key := range []struct{ name, value string }{
-		{"api", file.API}, {"issuer", file.Issuer}, {"client_id", file.ClientID},
-	} {
-		if key.value == "" && meta.IsDefined(key.name) {
+	for _, key := range loginKeysInOrder {
+		if *key.value(&file.loginKeys) == "" && meta.IsDefined(key.name) {
 			return file, fmt.Errorf("%s sets %s to an empty value; give it one, or delete the line for login to fill in",
 				path, key.name)
 		}
