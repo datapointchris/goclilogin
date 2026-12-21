@@ -317,7 +317,7 @@ func unlockedTokenSource(t *testing.T, cfg Config, store *TokenStore) oauth2.Tok
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	meta, err := discover(context.Background(), cfg.Issuer)
+	meta, err := discover(context.Background(), cfg.Issuer, tokenEndpoint)
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}

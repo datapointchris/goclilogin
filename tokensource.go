@@ -58,7 +58,7 @@ func (l *lockingTokenSource) Token() (*oauth2.Token, error) {
 	}
 
 	if l.oauthCfg == nil {
-		meta, err := discover(l.ctx, l.cfg.Issuer)
+		meta, err := discover(l.ctx, l.cfg.Issuer, tokenEndpoint)
 		if err != nil {
 			return nil, err
 		}

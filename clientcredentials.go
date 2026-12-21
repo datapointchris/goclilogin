@@ -57,12 +57,9 @@ func ClientCredentialsTokenSource(ctx context.Context, client ServiceClient, sec
 		return nil, fmt.Errorf("client credentials for %s need at least one scope", client.ClientID)
 	}
 	ctx, _ = withClient(ctx)
-	meta, err := discover(ctx, client.Issuer)
+	meta, err := discover(ctx, client.Issuer, tokenEndpoint)
 	if err != nil {
 		return nil, err
-	}
-	if meta.TokenEndpoint == "" {
-		return nil, errors.New("identity provider does not advertise a token_endpoint")
 	}
 	grant := &clientcredentials.Config{
 		ClientID:     client.ClientID,

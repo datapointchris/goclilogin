@@ -40,8 +40,29 @@ func withClient(ctx context.Context) (context.Context, *http.Client) {
 	return context.WithValue(ctx, oauth2.HTTPClient, client), client
 }
 
-// discover fetches the OIDC discovery document for the issuer.
-func discover(ctx context.Context, issuer string) (providerMetadata, error) {
+// metadataEndpoint is one endpoint a discovery document may advertise, named
+// as the document spells it.
+type metadataEndpoint struct {
+	name string
+	url  func(providerMetadata) string
+}
+
+var (
+	tokenEndpoint = metadataEndpoint{
+		"token_endpoint",
+		func(m providerMetadata) string { return m.TokenEndpoint },
+	}
+	deviceAuthorizationEndpoint = metadataEndpoint{
+		"device_authorization_endpoint",
+		func(m providerMetadata) string { return m.DeviceAuthorizationEndpoint },
+	}
+)
+
+// discover fetches the OIDC discovery document for the issuer, and refuses
+// one that does not advertise each endpoint in required. Each grant names the
+// endpoints it posts to, so a document lacking one is refused here, before
+// any request is built on an empty URL.
+func discover(ctx context.Context, issuer string, required ...metadataEndpoint) (providerMetadata, error) {
 	discoURL := strings.TrimRight(issuer, "/") + "/.well-known/openid-configuration"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoURL, nil)
 	if err != nil {
@@ -59,6 +80,11 @@ func discover(ctx context.Context, issuer string) (providerMetadata, error) {
 	var meta providerMetadata
 	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil {
 		return providerMetadata{}, err
+	}
+	for _, endpoint := range required {
+		if endpoint.url(meta) == "" {
+			return providerMetadata{}, fmt.Errorf("identity provider does not advertise a %s", endpoint.name)
+		}
 	}
 	return meta, nil
 }
@@ -116,12 +142,9 @@ func (p DevicePrompt) BrowserURL() string {
 // the device code carries its own expiry but a caller should bound the wait.
 func Login(ctx context.Context, cfg Config, show func(DevicePrompt)) (*oauth2.Token, error) {
 	ctx, _ = withClient(ctx)
-	meta, err := discover(ctx, cfg.Issuer)
+	meta, err := discover(ctx, cfg.Issuer, deviceAuthorizationEndpoint, tokenEndpoint)
 	if err != nil {
 		return nil, err
-	}
-	if meta.DeviceAuthorizationEndpoint == "" {
-		return nil, fmt.Errorf("identity provider does not advertise a device_authorization_endpoint")
 	}
 
 	oauthCfg := oauthConfig(cfg, meta)
