@@ -421,14 +421,24 @@ func (d Deployment) unsaved(current configFile) loginKeys {
 	return missing
 }
 
+// linkedConfigError is the refusal to write a config file reached through a
+// symlink. offered holds the keys its message gives as lines for the source.
+type linkedConfigError struct {
+	offered loginKeys
+	message string
+}
+
+func (e *linkedConfigError) Error() string { return e.message }
+
 // refuseLink is the refusal for a config file reached through link. A link means
 // a config manager owns the file, and its source may be shared by every machine
 // it manages. So the refusal offers api and issuer as lines for that source, and
 // never a client_id: one written there becomes every machine's client id.
 func refuseLink(link, path string, missing loginKeys) error {
 	refusal := fmt.Sprintf("%s is a symlink, so whatever manages it owns %s and login does not write through it", link, path)
-	if shared := (loginKeys{API: missing.API, Issuer: missing.Issuer}); shared != (loginKeys{}) {
-		lines, err := toml.Marshal(shared)
+	offered := loginKeys{API: missing.API, Issuer: missing.Issuer}
+	if offered != (loginKeys{}) {
+		lines, err := toml.Marshal(offered)
 		if err != nil {
 			return err
 		}
@@ -438,7 +448,7 @@ func refuseLink(link, path string, missing loginKeys) error {
 		refusal += fmt.Sprintf("\nIt sets no client_id. That names one machine, %s here, so set it where the manager writes each machine's own values, never in a source they share.",
 			missing.ClientID)
 	}
-	return errors.New(refusal)
+	return &linkedConfigError{offered: offered, message: refusal}
 }
 
 // symlinkOnPath returns the config file or the product directory holding it,

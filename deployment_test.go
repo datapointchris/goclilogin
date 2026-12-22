@@ -428,7 +428,7 @@ func linkConfig(t *testing.T, content string) (link, source string) {
 
 // A config manager's source may be shared by every machine it manages, so a
 // client id written there becomes every machine's. The refusal offers the
-// shared keys as lines and never a client_id line.
+// shared keys and never the client id.
 func TestSave_RefusesAConfigFileLinkedFromAConfigManager(t *testing.T) {
 	link, source := linkConfig(t, "theme = \"dark\"\n")
 
@@ -439,8 +439,10 @@ func TestSave_RefusesAConfigFileLinkedFromAConfigManager(t *testing.T) {
 		ClientID: Setting{Value: "myapp-cli-workstation", Source: SourceHostname},
 	}
 	err := d.Save()
-	if err == nil || !strings.Contains(err.Error(), `api = "https://myapp.example.com"`) || strings.Contains(err.Error(), `client_id = `) {
-		t.Errorf("err = %v, want a refusal carrying the api line and no client_id line", err)
+	want := loginKeys{API: "https://myapp.example.com", Issuer: "https://auth.example.com"}
+	var refused *linkedConfigError
+	if !errors.As(err, &refused) || refused.offered != want {
+		t.Errorf("err = %#v, want the link refused, offering %+v", err, want)
 	}
 	if content, _ := os.ReadFile(source); string(content) != "theme = \"dark\"\n" {
 		t.Errorf("Save wrote into the linked source:\n%s", content)
@@ -452,8 +454,9 @@ func TestDeploymentForLogin_RefusesALinkedFileSaveWouldWrite(t *testing.T) {
 	linkConfig(t, "api = \"https://myapp.example.com\"\nissuer = \"https://auth.example.com\"\n")
 
 	_, err := DeploymentForLogin(t.Context(), "myapp", "", "")
-	if err == nil || !strings.Contains(err.Error(), "symlink") || strings.Contains(err.Error(), `client_id = `) {
-		t.Errorf("err = %v, want the link refused with no client_id line", err)
+	var refused *linkedConfigError
+	if !errors.As(err, &refused) || refused.offered != (loginKeys{}) {
+		t.Errorf("err = %#v, want the link refused, offering no key", err)
 	}
 
 	linkConfig(t, "api = \"https://myapp.example.com\"\nissuer = \"https://auth.example.com\"\nclient_id = \"myapp-cli-workstation\"\n")
