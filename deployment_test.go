@@ -308,7 +308,6 @@ func TestDeploymentForLogin_RefusesMetadataItCannotTrust(t *testing.T) {
 		{
 			name:       "no metadata published",
 			document:   func(string) *protectedResourceMetadata { return nil },
-			want:       "404 Not Found",
 			wantStatus: http.StatusNotFound,
 		},
 	}

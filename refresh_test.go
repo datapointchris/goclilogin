@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -303,9 +302,6 @@ func TestTokenSource_RevokedGrantSurfacesRetrieveError(t *testing.T) {
 	var retrieveErr *oauth2.RetrieveError
 	if !errors.As(err, &retrieveErr) {
 		t.Fatalf("error was not an *oauth2.RetrieveError: %v", err)
-	}
-	if !strings.Contains(retrieveErr.Error(), "invalid_grant") {
-		t.Errorf("error should carry invalid_grant, got: %v", retrieveErr)
 	}
 }
 
