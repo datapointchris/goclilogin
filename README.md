@@ -231,12 +231,14 @@ covers no state directory, an unwritable one, and a holder still wedged once
 `lockWait` in `lock.go` runs out. The race costs one login, and blocking on a
 wedged holder would cost the CLI.
 
-The lock is what keeps the grant alive, and the test suite shows it from both
-sides. Concurrent processes refreshing one expired token under the lock spend
-the refresh token once, and the grant survives. The same processes with the
-lock removed all present that token, and the provider revokes the grant. The
-unlocked run is the control: if it ever stops revoking, the locked run has
-stopped proving anything.
+The lock is what keeps the grant alive, and two tests show it from both sides.
+In both, goroutines in one process stand in for the processes, so neither test
+takes the lock from a second process. Each goroutine has its own token source.
+Under the lock, each source opens the lock file for itself, as a separate
+process would. Together they spend an expired token's refresh token once, and
+the grant survives. With the lock removed they all present that token, and the
+provider revokes the grant. The unlocked run is the control: if it ever stops
+revoking, the locked run has stopped proving anything.
 
 ## `Login` — the device grant, because approval has to work over SSH
 
