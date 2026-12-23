@@ -1,4 +1,4 @@
-# forge-toolchain: 68
+# forge-toolchain: 70
 fail_fast: true
 default_stages: [pre-commit]
 repos:
@@ -304,10 +304,14 @@ repos:
         files: '^'
 
       # --allow-parallel-runners, because golangci-lint locks a cache under
-      # $HOME, and two worktrees committing at once would meet on it.
+      # $HOME, and two worktrees committing at once would meet on it. Each run
+      # leaves a quarter of the CPUs idle, and nice puts several runs at once
+      # behind the terminal and audio. A higher nice leaves a run waiting
+      # minutes behind another session's build. A GOMAXPROCS already set, as on
+      # a CI runner, stands.
       - id: golangci-lint
         name: golangci-lint
-        entry: bash -c 'cd . && exec golangci-lint run --allow-parallel-runners'
+        entry: bash -c 'cd . && cpus=$(getconf _NPROCESSORS_ONLN) && export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))} && exec nice -n 5 golangci-lint run --allow-parallel-runners'
         language: golang
         additional_dependencies:
           - github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.1
@@ -318,13 +322,23 @@ repos:
 # generated:go - Go
   # Every -repo- hook runs in each go.mod it finds, so a repo holding api/ and
   # cli/ needs no hook per module.
+  #
+  # go vet and go test each fill every CPU, so several commits at once would
+  # delay the terminal and audio. Their entries here replace the hook repo's
+  # own script, which takes no command prefix. They walk the same modules, but
+  # leave a quarter of the CPUs idle and run at nice 5, as golangci-lint's does.
+  # go build runs after vet has compiled everything, so it needs no limit.
   - repo: https://github.com/tekwizely/pre-commit-golang
     rev: 302c7fd28cdbb62d5fd1e3965fe36e33a5f77803  # frozen: v1.0.0-rc.1
     hooks:
       - id: go-vet-repo-mod
+        language: system
+        entry: bash -c 'cpus=$(getconf _NPROCESSORS_ONLN) && export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))}; status=0; for mod in $(find . -name go.mod -not -path "*/vendor/*" | sort); do (cd "$(dirname "$mod")" && exec nice -n 5 go vet "$@" ./...) || status=1; done; exit $status' --
       - id: go-build-repo-mod
       - id: go-mod-tidy-repo
       - id: go-test-repo-mod
+        language: system
+        entry: bash -c 'cpus=$(getconf _NPROCESSORS_ONLN) && export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))}; status=0; for mod in $(find . -name go.mod -not -path "*/vendor/*" | sort); do (cd "$(dirname "$mod")" && exec nice -n 5 go test "$@" ./...) || status=1; done; exit $status' --
         # A commit gate runs the fast tests; CI runs everything. Without this a
         # repo with DB integration tests has to keep a hook of its own.
         args: [-short]
