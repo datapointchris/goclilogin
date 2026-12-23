@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -189,15 +188,33 @@ func TestDelete_ClearsBothStores(t *testing.T) {
 // "Not logged in" and "your keychain is locked" need different fixes, and a
 // bare ErrNotLoggedIn sends the user to re-authenticate against a store that
 // was never the problem.
-func TestLoad_NamesTheKeyringFailureWhenNothingIsStored(t *testing.T) {
-	store, cfg := keyringlessStore(t)
-
-	_, _, err := store.Load(cfg.ClientID)
-	if !errors.Is(err, ErrNotLoggedIn) {
-		t.Fatalf("err = %v, want it to wrap ErrNotLoggedIn", err)
+func TestLoad_CarriesTheKeyringFailureWhenNothingIsStored(t *testing.T) {
+	tests := []struct {
+		name        string
+		goos        string
+		keyringErr  error
+		wantRefused bool
+	}{
+		{name: "a locked login keychain", goos: "darwin", keyringErr: exitErrorWithCode(t, errSecInteractionNotAllowed), wantRefused: true},
+		{name: "a host that may have no keyring at all", goos: "linux", keyringErr: errNoDBus, wantRefused: false},
 	}
-	if !strings.Contains(err.Error(), "dbus-launch") {
-		t.Errorf("err = %v, want the keyring's own reason carried through", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &TokenStore{
+				service: "prod-cli",
+				backend: failingKeyring{err: tt.keyringErr},
+				file:    newFileStore(t.TempDir()),
+				goos:    tt.goos,
+			}
+
+			_, _, err := store.Load("prod-cli-testhost")
+			if !errors.Is(err, ErrNotLoggedIn) || !errors.Is(err, tt.keyringErr) {
+				t.Errorf("err = %v, want it to wrap ErrNotLoggedIn and the keyring's own failure", err)
+			}
+			if refused := errors.Is(err, ErrKeyringRefused); refused != tt.wantRefused {
+				t.Errorf("err = %v matches ErrKeyringRefused = %v, want %v", err, refused, tt.wantRefused)
+			}
+		})
 	}
 }
 
@@ -210,8 +227,9 @@ func TestLoad_PlainNotLoggedInWhenTheKeyringSimplyHasNoEntry(t *testing.T) {
 	if !errors.Is(err, ErrNotLoggedIn) {
 		t.Fatalf("err = %v, want ErrNotLoggedIn", err)
 	}
-	if strings.Contains(err.Error(), "unavailable") {
-		t.Errorf("err = %v, want no keyring-failure noise for a simple miss", err)
+	var diag keyringDiagnosis
+	if errors.As(err, &diag) {
+		t.Errorf("err = %v, want no keyring diagnosis for a simple miss", err)
 	}
 }
 

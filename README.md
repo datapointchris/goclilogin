@@ -38,7 +38,7 @@ cfg := goclilogin.Config{
 }
 store := goclilogin.NewTokenStore(cfg)
 
-ctx, cancel := context.WithTimeout(ctx, 15*time.Minute) // the poll ends on the provider's answer or this deadline
+ctx, cancel := context.WithTimeout(ctx, 15*time.Minute) // the poll also ends when the device code expires
 defer cancel()
 token, err := goclilogin.Login(ctx, cfg, func(p goclilogin.DevicePrompt) {
     goclilogin.WriteInstructions(os.Stderr, cfg.ClientID, p) // code and URL on stderr, so stdout stays pipeable
@@ -68,10 +68,10 @@ The first run needs three things from outside the CLI:
 - The API serves RFC 9728 protected-resource metadata naming its login server.
   A `config.toml` that already sets `issuer` skips this.
 
-`DeploymentForLogin` refuses a config file reached through a symlink, before
-the grant starts. `Deployment.Save` waits for the grant because a login refused
-for an unregistered client should leave nothing behind for every later command
-to read.
+When a config file reached through a symlink still lacks a value,
+`DeploymentForLogin` refuses it before the grant starts. `Deployment.Save` waits
+for the grant because a login refused for an unregistered client should leave
+nothing behind for every later command to read.
 
 ## Which function answers which question
 
@@ -96,7 +96,7 @@ through a client that gives up after `requestTimeout`, set in `login.go`. A
 provider that accepts the connection and never answers then fails the command
 rather than holding it, and `ClassifySession` reads that failure as
 `SessionUnverified`. The bound is per request, so a device login still waits
-for approval as long as its context allows.
+for approval until the device code expires or its context ends.
 
 ## `LoadDeployment` — one file says where the CLI is pointed, and only login writes it
 
@@ -226,6 +226,11 @@ winner's token instead of replaying its own. A mutex cannot cover this, because
 the contention is between processes rather than goroutines. The lock is a file
 in `StateDir`, held on an open descriptor, so a process that dies releases it.
 
+When the re-read hands back no token, `Token` returns `Load`'s error and does not
+refresh. After a failed read, the token in memory may be one that another
+process consumed. An empty store means that the user logged out, and a refresh
+would undo the logout.
+
 Every lock failure degrades to an unlocked refresh, never to an error. That
 covers no state directory, an unwritable one, and a holder still wedged once
 `lockWait` in `lock.go` runs out. The race costs one login, and blocking on a
@@ -256,8 +261,9 @@ poll is x/oauth2's, which keeps going only on `authorization_pending` and
 `slow_down`. An HTTP 429, or the OAuth error `temporarily_unavailable` that
 Authelia sends when it rate-limits the endpoint itself, reaches that loop as
 `slow_down`. The interval then grows by five seconds for every later poll
-(RFC 8628 § 3.5). The poll stops only on the provider's answer or the context
-ending, so give `Login` a context with a deadline.
+(RFC 8628 § 3.5). The poll stops on any other answer, a failed request, the
+device code expiring, or the context ending. Give `Login` a context with a
+deadline to stop sooner than the code's own expiry.
 
 `WriteInstructions` prints `BrowserURL`, the verification URL with the code
 already in it wherever the provider sends one. The bare verification page is not
@@ -339,10 +345,24 @@ Every Mac has a login keychain, which is what makes that attributable: a
 carries no such guarantee, so it stays unattributed and keeps the fallback.
 
 When nothing is stored anywhere *and* the keyring failed for a reason other than
-an absent entry, that reason is carried in the error's text. The error still
-matches `ErrNotLoggedIn`. "Not logged in" and "your keychain is locked" need
-different fixes, and a bare `ErrNotLoggedIn` sends the user to re-authenticate
-against a store that was never the problem.
+an absent entry, `Load`'s error carries that reason and still matches
+`ErrNotLoggedIn`. "Not logged in" and "your keychain is locked" need different
+fixes, and a bare `ErrNotLoggedIn` sends the user to re-authenticate against a
+store that was never the problem. Where the keyring is one the host has, the
+error also matches `ErrKeyringRefused`, so test for that one first:
+
+```go
+_, _, err := store.Load(cfg.ClientID)
+switch {
+case errors.Is(err, goclilogin.ErrKeyringRefused):
+    // print err rather than a login hint, because a login would not help
+case errors.Is(err, goclilogin.ErrNotLoggedIn):
+    // print the login hint
+}
+```
+
+`Save` and `Delete` return an error matching `ErrKeyringRefused` for the same
+refusal.
 
 The fallback is a Unix concern in practice. Windows uses `wincred`, which is
 always present, and it has no POSIX mode bits: `os.Chmod` there toggles only the

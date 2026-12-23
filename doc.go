@@ -63,6 +63,6 @@
 // through a client that gives up after requestTimeout, set in login.go. A
 // provider that accepts the connection and never answers then fails the
 // command rather than holding it, and the failure classifies as
-// SessionUnverified. A device login still waits for approval as long as its
-// context allows, because the bound is per request.
+// SessionUnverified. A device login still waits for approval until the device
+// code expires or its context ends, because the bound is per request.
 package goclilogin

@@ -173,6 +173,9 @@ func (t *TokenStore) Save(clientID string, tok *oauth2.Token) (Backend, error) {
 // ErrNotLoggedIn when neither store holds one. A missing entry is a normal state
 // rather than a fault, so callers branch on it and print a login hint.
 //
+// Where nothing was read because a keyring this host has refused, the error
+// matches ErrKeyringRefused too, and a login is not what fixes it.
+//
 // The keyring wins whenever it actually holds something, so a host that gains a
 // Secret Service later moves onto it without a re-login.
 func (t *TokenStore) Load(clientID string) (*oauth2.Token, Backend, error) {
@@ -199,8 +202,7 @@ func (t *TokenStore) Load(clientID string) (*oauth2.Token, Backend, error) {
 	// it is an unlocked keychain — and a bare ErrNotLoggedIn sends the user off to
 	// re-authenticate against a store that was never the problem.
 	if keyringErr != nil && !errors.Is(keyringErr, keyring.ErrNotFound) {
-		reason := diagnoseKeyring(t.goos, keyringErr).Reason
-		return nil, "", fmt.Errorf("%w (%s)", ErrNotLoggedIn, reason)
+		return nil, "", fmt.Errorf("%w (%w)", ErrNotLoggedIn, diagnoseKeyring(t.goos, keyringErr))
 	}
 	return nil, "", ErrNotLoggedIn
 }

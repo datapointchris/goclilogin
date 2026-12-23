@@ -17,7 +17,9 @@ automatically right.
 | `deployment.go` | The config file: `LoadDeployment` and `DeploymentForLogin` with RFC 9728 discovery, each with a `…From` taking the path, `Save`, `WriteDeployment`, `TokenCommand` |
 | `login.go` | Discovery, the device grant, `DevicePrompt`, `WriteInstructions` |
 | `openbrowser.go` | `OpenBrowser`, the launcher with its output on the null device |
+| `terminaltext.go` | `onTerminalLine`, which every value printed to a terminal goes through |
 | `store.go` | `TokenStore` over both backends, `Backend`, `ErrNotLoggedIn` |
+| `keyringerr.go` | `ErrKeyringRefused` and the diagnosis of a keyring that failed |
 | `filestore.go` | The mode-600 fallback for hosts with no keyring |
 | `memorykeyring.go` | The in-memory backend behind `NewTestTokenStore` |
 | `lock.go` | The machine-wide refresh lock |
@@ -31,6 +33,9 @@ automatically right.
   it.** Both halves are load-bearing. The lock alone still lets a waiter replay
   its own stale token once it gets in, and the re-read alone races. This is the
   entire reason the library exists rather than a bare `oauth2.ReuseTokenSource`.
+  When the re-read hands back no token, `Token` returns `Load`'s error, because
+  refreshing with the token in memory could replay a consumed one or undo a
+  logout.
 - **`TestTokenSource_WithoutTheLockTheGrantIsRevoked` must keep passing**, and
   it passes by asserting the grant *is* revoked when the lock is absent. It is
   the control for `TestTokenSource_ConcurrentProcessesRefreshOnce`. If the
@@ -56,9 +61,10 @@ automatically right.
   unattributed on purpose: refusing there would strand the hosts the fallback was
   built for.
 - **A keyring that fails is not a keyring with no entry.** `Load` carries the
-  provider's own error through only in the first case. Reporting a locked
-  keychain as `ErrNotLoggedIn` sends the user to re-authenticate against a store
-  that was never the problem. `Delete` returns the diagnosis where a keyring the
+  provider's own error through only in the first case. Its error always matches
+  `ErrNotLoggedIn`, and matches `ErrKeyringRefused` too where the host has that
+  keyring. Reporting a locked keychain as `ErrNotLoggedIn` alone sends the user
+  to re-authenticate against a store that was never the problem. `Delete` returns the diagnosis where a keyring the
   host has refused, because the token is still in it after the file is cleared.
 - **`SessionUnverified` is never folded into the other two.** An unreachable
   provider proves nothing about the grant, and reporting it as live or rejected
@@ -117,10 +123,11 @@ automatically right.
 - **Each dependency earns its place**: `x/oauth2` for the protocol,
   `go-keyring` for the OS keychain, `gofrs/flock` for cross-platform locking,
   `BurntSushi/toml` for the config file, `pkg/browser` for the platform's
-  browser launcher, and `goapiauth/clientid`, which imports nothing, for the
+  browser launcher, `gotermboard/terminalcontrol` for stripping escape sequences
+  from what is printed, and `goapiauth/clientid`, which imports nothing, for the
   client-id prefix the API's verifier checks. This is the credential path, so
   an addition here is classified by what it can reach, and what was accepted is
-  written down, as the five rules after this one do.
+  written down, as the six rules after this one do.
 - **`go-keyring` reaches the OS credential store, one entry per client id.** It
   is called only through `osKeyring` in `store.go`, under the product's
   `KeyringService`. Each entry holds one stored token as JSON: the access,
@@ -153,9 +160,22 @@ automatically right.
 - **`BurntSushi/toml` reaches only the bytes handed to `toml.Decode` and
   `toml.Marshal`.** It has no network code and no dependencies of its own. It
   gives a correct parser for a file people edit by hand, where a hand-rolled
-  subset would reject valid TOML such as a literal string. If it egressed, the
-  most it holds is three public addresses and a client name — never a token or
-  a secret.
+  subset would reject valid TOML such as a literal string. If it egressed, it
+  would leak the whole config file: the API and issuer addresses, the client id,
+  the `token_command` arguments, and any key the product keeps there. This
+  package writes no token or secret into that file.
+- **`gotermboard/terminalcontrol` reaches only the string handed to `Strip`.** It
+  imports only the standard library. No other package of that module may be
+  imported here, because the rest draws a terminal UI and brings its libraries
+  along. Finding where each kind of escape sequence ends is easy to get wrong, so
+  it is not written again here. If it egressed, it would leak what the user
+  already sees on screen: the user code, the URLs, the client id, the
+  `token_command` arguments and the config file's path. It never sees a token.
+- **Text that a server wrote is printed through `onTerminalLine`, or quoted with
+  `%q` in an error.** An escape sequence in it could set the clipboard or hide a
+  line, and a newline could fake one. The stripping happens where the text is
+  printed. `DevicePrompt`, `Setting` and `MetadataStatusError` hold the value as
+  it was sent.
 - **Linux, macOS and Windows all build.** `gofrs/flock` is what buys Windows;
   a hand-rolled `unix.Flock` would not. Check with `GOOS=windows go build ./...`
   before claiming otherwise.

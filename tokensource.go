@@ -49,12 +49,16 @@ func (l *lockingTokenSource) Token() (*oauth2.Token, error) {
 
 	// Whoever held the lock may have refreshed while this process waited for
 	// it. Their token is then the live one, and refreshing again would present
-	// the token their rotation already consumed.
-	if stored, _, err := l.store.Load(l.clientID); err == nil {
-		l.tok = stored
-		if stored.Valid() {
-			return stored, nil
-		}
+	// the token their rotation already consumed. So a store that hands back no
+	// token ends the refresh: a failed read leaves that question open, and an
+	// empty store means the user logged out.
+	stored, _, err := l.store.Load(l.clientID)
+	if err != nil {
+		return nil, err
+	}
+	l.tok = stored
+	if stored.Valid() {
+		return stored, nil
 	}
 
 	if l.oauthCfg == nil {

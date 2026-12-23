@@ -5,6 +5,17 @@ import (
 	"os/exec"
 )
 
+// ErrKeyringRefused reports a keyring that this host has and that would not
+// answer, such as a macOS login keychain that is locked. What fixes it is the
+// keyring, never a login, and the error matching it names the fix where one is
+// known. TokenStore's Save, Load and Delete each return an error matching it.
+//
+// Load's error matches ErrNotLoggedIn as well, because no token was read. Test
+// for ErrKeyringRefused first where the two need different advice. A keyring
+// that may not exist at all, such as a Secret Service nothing answers for, does
+// not match, because a login there falls back to the file.
+var ErrKeyringRefused = errors.New("the OS keyring refused")
+
 // errSecInteractionNotAllowed is what macOS reports when a keychain operation
 // would have to put a dialog on screen and the session has nowhere to put one.
 // The OSStatus is -25308 and an exit status carries only its low byte, which is
@@ -67,6 +78,11 @@ type keyringDiagnosis struct {
 
 func (d keyringDiagnosis) Error() string { return d.Reason }
 func (d keyringDiagnosis) Unwrap() error { return d.err }
+
+// Is matches ErrKeyringRefused where the keyring is one this host has.
+func (d keyringDiagnosis) Is(target error) bool {
+	return target == ErrKeyringRefused && d.Cause.keyringPresent()
+}
 
 // diagnoseKeyring attributes a keyring failure before either cause is blamed. A
 // keyring that is absent and one that is locked need different fixes, so a

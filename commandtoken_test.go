@@ -185,7 +185,15 @@ token_command = ["broker", "token", "myapp"]
 	if !d.HandsTokens() || strings.Join(d.TokenCommand.Argv(), " ") != "broker token myapp" {
 		t.Fatalf("token command = %q", d.TokenCommand.Argv())
 	}
-	if _, err := DeploymentForLogin(context.Background(), "myapp", "", ""); err == nil || !strings.Contains(err.Error(), "never logs in") {
-		t.Fatalf("login with a token command: err = %v", err)
+
+	// The file sets every value a login needs, so only token_command can be why
+	// the login is refused.
+	writeConfig(t, "myapp", `api = "https://myapp.example.com"
+issuer = "https://auth.example.com"
+client_id = "myapp-cli-workstation"
+token_command = ["broker", "token", "myapp"]
+`)
+	if login, err := DeploymentForLogin(context.Background(), "myapp", "", ""); err == nil {
+		t.Fatalf("login with a token command resolved %+v, want it refused", login)
 	}
 }

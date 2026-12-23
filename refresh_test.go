@@ -239,6 +239,50 @@ func TestTokenSource_PersistsTheRefreshedToken(t *testing.T) {
 	}
 }
 
+// The refresh token held in memory may be the one another process consumed, and
+// only the store can say. Presenting it anyway risks the grant, and after a
+// logout it would store a new token on a machine meant to have forgotten it.
+func TestTokenSource_DoesNotRefreshWhenTheStoreHandsBackNoToken(t *testing.T) {
+	locked := exitErrorWithCode(t, errSecInteractionNotAllowed)
+	tests := []struct {
+		name    string
+		change  func(store *TokenStore, clientID string) error
+		wantErr error
+	}{
+		{
+			name: "the keychain locked after the source was built",
+			change: func(store *TokenStore, _ string) error {
+				store.backend, store.goos = failingKeyring{err: locked}, "darwin"
+				return nil
+			},
+			wantErr: ErrKeyringRefused,
+		},
+		{name: "the user logged out", change: (*TokenStore).Delete, wantErr: ErrNotLoggedIn},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			idp := newRotatingIDP(t, "rt-initial")
+			cfg := testConfig(t, idp.server.URL)
+			store := NewTestTokenStore(cfg)
+			seedExpiredToken(t, store, cfg.ClientID, "rt-initial")
+			source, err := TokenSource(context.Background(), cfg, store)
+			if err != nil {
+				t.Fatalf("TokenSource: %v", err)
+			}
+			if err := tt.change(store, cfg.ClientID); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := source.Token(); !errors.Is(err, tt.wantErr) {
+				t.Errorf("Token error = %v, want %v", err, tt.wantErr)
+			}
+			if refreshes, _, _ := idp.counts(); refreshes != 0 {
+				t.Errorf("refreshes = %d, want 0", refreshes)
+			}
+		})
+	}
+}
+
 // A token that has not expired is used as it is, with no call to the issuer.
 // Refreshing early spends a rotation for nothing, and an issuer that is down
 // would fail a command that needed nothing from it.

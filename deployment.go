@@ -257,7 +257,7 @@ func requireTrustedIssuer(ctx context.Context, resource, issuer, path string) er
 	}
 	named := "no login server"
 	if len(meta.AuthorizationServers) > 0 {
-		named = strings.Join(meta.AuthorizationServers, ", ") + " as its login server"
+		named = fmt.Sprintf("%q as its login server", meta.AuthorizationServers)
 	}
 	return fmt.Errorf("%s names %s, not %s from %s; no token is sent to it",
 		metadataURL, named, issuer, path)
@@ -474,12 +474,12 @@ func WriteDeployment(w io.Writer, d Deployment) {
 		if value == "" {
 			value = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\n", key.name, value, set.describeSource())
+		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\n", key.name, onTerminalLine(value), onTerminalLine(set.describeSource()))
 	}
 	if d.HandsTokens() {
-		_, _ = fmt.Fprintf(tw, "  token_command\t%s\t(config file)\n", d.TokenCommand)
+		_, _ = fmt.Fprintf(tw, "  token_command\t%s\t(config file)\n", onTerminalLine(d.TokenCommand.String()))
 	}
-	_, _ = fmt.Fprintf(tw, "  config\t%s\t\n", d.Path)
+	_, _ = fmt.Fprintf(tw, "  config\t%s\t\n", onTerminalLine(d.Path))
 	_ = tw.Flush()
 }
 
@@ -591,7 +591,7 @@ type MetadataStatusError struct {
 }
 
 func (e *MetadataStatusError) Error() string {
-	return fmt.Sprintf("%s returned %s, so the API names no login server", e.URL, e.Status)
+	return fmt.Sprintf("%s returned %s, so the API names no login server", e.URL, onTerminalLine(e.Status))
 }
 
 // readProtectedResourceMetadata fetches an API's RFC 9728 protected-resource
@@ -640,8 +640,8 @@ func discoverAuthorizationServer(ctx context.Context, resource, path string) (st
 	case 1:
 		return meta.AuthorizationServers[0], metadataURL, nil
 	default:
-		return "", "", fmt.Errorf("%s names %d authorization servers (%s); set issuer in %s to choose one",
-			metadataURL, len(meta.AuthorizationServers), strings.Join(meta.AuthorizationServers, ", "), path)
+		return "", "", fmt.Errorf("%s names %d authorization servers, %q; set issuer in %s to choose one",
+			metadataURL, len(meta.AuthorizationServers), meta.AuthorizationServers, path)
 	}
 }
 

@@ -75,7 +75,7 @@ func discover(ctx context.Context, issuer string, required ...metadataEndpoint) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return providerMetadata{}, fmt.Errorf("identity provider discovery returned %s", resp.Status)
+		return providerMetadata{}, fmt.Errorf("identity provider discovery returned %s", onTerminalLine(resp.Status))
 	}
 	var meta providerMetadata
 	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil {
@@ -240,9 +240,9 @@ func (t backOffAsSlowDown) RoundTrip(req *http.Request) (*http.Response, error) 
 // code is printed as well: with the complete URL it is there to check against
 // that screen, and with the bare one it is what the user types.
 func WriteInstructions(w io.Writer, clientID string, p DevicePrompt) {
-	_, _ = fmt.Fprintf(w, "\nSigning in as %s\n\n", clientID)
-	_, _ = fmt.Fprintf(w, "  Code:  %s\n", p.UserCode)
-	_, _ = fmt.Fprintf(w, "  Open:  %s\n\n", p.BrowserURL())
+	_, _ = fmt.Fprintf(w, "\nSigning in as %s\n\n", onTerminalLine(clientID))
+	_, _ = fmt.Fprintf(w, "  Code:  %s\n", onTerminalLine(p.UserCode))
+	_, _ = fmt.Fprintf(w, "  Open:  %s\n\n", onTerminalLine(p.BrowserURL()))
 	if p.VerificationURIComplete != "" {
 		_, _ = fmt.Fprintln(w, "Open that URL in any browser, on any device, and check it shows the code.")
 	} else {

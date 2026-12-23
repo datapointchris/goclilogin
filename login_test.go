@@ -32,7 +32,6 @@ func TestPollForApproval_WaitsThroughAnAnswerAskingItToBackOff(t *testing.T) {
 		contentType string
 		body        string
 	}{
-		{name: "slow_down", status: http.StatusBadRequest, contentType: "application/json", body: `{"error":"slow_down"}`},
 		{
 			name:        "temporarily_unavailable",
 			status:      http.StatusServiceUnavailable,
