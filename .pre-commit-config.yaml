@@ -328,6 +328,13 @@ repos:
   # own script, which takes no command prefix. They walk the same modules, but
   # leave a quarter of the CPUs idle and run at nice 5, as golangci-lint's does.
   # go build runs after vet has compiled everything, so it needs no limit.
+  #
+  # Go's test cache keys a result on the value of every variable a test reads.
+  # git puts its exec path at the head of PATH for every hook, and a shell that
+  # OpenTelemetry traces, such as Claude Code's, gives each command a new
+  # TRACEPARENT. So go test runs with that prefix removed and the caller's trace
+  # context unset. A commit then reuses the result of the commit before it, and
+  # of a run by hand in a shell that sets no trace context.
   - repo: https://github.com/tekwizely/pre-commit-golang
     rev: 302c7fd28cdbb62d5fd1e3965fe36e33a5f77803  # frozen: v1.0.0-rc.1
     hooks:
@@ -338,7 +345,7 @@ repos:
       - id: go-mod-tidy-repo
       - id: go-test-repo-mod
         language: system
-        entry: bash -c 'cpus=$(getconf _NPROCESSORS_ONLN) && export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))}; status=0; for mod in $(find . -name go.mod -not -path "*/vendor/*" | sort); do (cd "$(dirname "$mod")" && exec nice -n 5 go test "$@" ./...) || status=1; done; exit $status' --
+        entry: bash -c 'cpus=$(getconf _NPROCESSORS_ONLN) && export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))}; [ -z "${GIT_EXEC_PATH:-}" ] || PATH=${PATH#"$GIT_EXEC_PATH:"}; unset TRACEPARENT TRACESTATE BAGGAGE; status=0; for mod in $(find . -name go.mod -not -path "*/vendor/*" | sort); do (cd "$(dirname "$mod")" && exec nice -n 5 go test "$@" ./...) || status=1; done; exit $status' --
         # A commit gate runs the fast tests; CI runs everything. Without this a
         # repo with DB integration tests has to keep a hook of its own.
         args: [-short]
