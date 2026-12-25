@@ -16,7 +16,37 @@ linters:
     - rowserrcheck # sql.Rows iterated with its Err never read
     - sqlclosecheck # sql.Rows or sql.Stmt closed other than by defer
     - noctx # a subprocess, query, request or listener started with no context to end it
+    - gosec # the rules under settings.gosec.includes, and no other
   settings:
+    gosec:
+      # A rule joins by id after the sweep that makes every Go module pass it.
+      # The rules for a file path, a file mode and a subprocess taken from a
+      # variable stay out, because a CLI does each on purpose.
+      includes:
+        - G106 # ssh.InsecureIgnoreHostKey
+        - G108 # pprof endpoint exposed
+        - G109 # strconv.Atoi result cast to int16 or int32
+        - G110 # decompression with no size limit
+        - G111 # http.Dir("/")
+        - G112 # http.Server with no ReadHeaderTimeout
+        - G114 # http.Serve, which takes no timeouts
+        - G116 # bidirectional Unicode in source
+        - G123 # TLS resumption past VerifyPeerCertificate
+        - G201 # SQL built with a format string
+        - G203 # unescaped data in an HTML template
+        - G303 # temp file at a predictable path
+        - G402 # TLS verification off, or a weak TLS setting
+        - G403 # RSA key under 2048 bits
+        - G405 # DES or RC4
+        - G406 # MD4 or RIPEMD160
+        - G407 # hardcoded IV or nonce
+        - G408 # stateful ssh.PublicKeyCallback
+        - G502 # import crypto/des
+        - G503 # import crypto/rc4
+        - G504 # import net/http/cgi
+        - G506 # import x/crypto/md4
+        - G507 # import x/crypto/ripemd160
+        - G701 # SQL injection by taint analysis
     errcheck:
       check-type-assertions: false
       check-blank: false
