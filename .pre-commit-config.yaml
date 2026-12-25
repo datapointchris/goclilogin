@@ -1,4 +1,4 @@
-# forge-toolchain: 71
+# forge-toolchain: 72
 fail_fast: true
 default_stages: [pre-commit]
 repos:
@@ -314,7 +314,7 @@ repos:
         entry: bash -c 'cd . && cpus=$(getconf _NPROCESSORS_ONLN) && export GOMAXPROCS=${GOMAXPROCS:-$((cpus - cpus / 4))} && exec nice -n 5 golangci-lint run --allow-parallel-runners'
         language: golang
         additional_dependencies:
-          - github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.1
+          - github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
         pass_filenames: false
         types: [go]
         files: '^'
