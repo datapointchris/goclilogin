@@ -26,8 +26,13 @@ type lockingTokenSource struct {
 	// refresh, so a live token costs no call to the issuer.
 	oauthCfg *oauth2.Config
 	store    *TokenStore
-	clientID string
 	lockDir  string
+
+	// inRefreshProcess sends each refresh to a process of its own, so a caller
+	// killed partway through cannot strand a rotated token.
+	// It is false where the store lives in this process's memory, or where the
+	// platform cannot start a process that outlives its caller.
+	inRefreshProcess bool
 
 	// mu serializes the goroutines inside one process; the file lock serializes
 	// the processes. Both carry real traffic — a command that fetches several
@@ -44,36 +49,62 @@ func (l *lockingTokenSource) Token() (*oauth2.Token, error) {
 		return l.tok, nil
 	}
 
-	release := lockRefresh(l.lockDir, l.clientID)
+	var refreshed *oauth2.Token
+	var err error
+	started := false
+	if l.inRefreshProcess {
+		refreshed, started, err = refreshInOwnProcess(l.ctx, l.cfg, l.store)
+	}
+	if !started {
+		refreshed, err = refreshStoredToken(l.ctx, l.cfg, l.store, l.lockDir, &l.oauthCfg)
+	}
+	if refreshed != nil {
+		l.tok = refreshed
+	}
+	return refreshed, err
+}
+
+// refreshStoredToken refreshes the token the store holds for cfg.ClientID, under
+// the machine-wide lock in lockDir.
+//
+// Whoever held the lock may have refreshed while this process waited for it.
+// Their token is then the live one, and refreshing again would present the token
+// their rotation already consumed. So the token presented is always the one read
+// from the store after the lock is taken, and a store that hands back no token
+// ends the refresh: a failed read leaves that question open, and an empty store
+// means the user logged out.
+//
+// A refresh token the issuer refused earlier is not presented again. The issuer
+// would refuse it again, and every refusal lands in its logs as an error.
+func refreshStoredToken(ctx context.Context, cfg Config, store *TokenStore, lockDir string, oauthCfg **oauth2.Config) (*oauth2.Token, error) {
+	release := lockRefresh(lockDir, cfg.ClientID)
 	defer release()
 
-	// Whoever held the lock may have refreshed while this process waited for
-	// it. Their token is then the live one, and refreshing again would present
-	// the token their rotation already consumed. So a store that hands back no
-	// token ends the refresh: a failed read leaves that question open, and an
-	// empty store means the user logged out.
-	stored, _, err := l.store.Load(l.clientID)
+	stored, _, err := store.Load(cfg.ClientID)
 	if err != nil {
 		return nil, err
 	}
-	l.tok = stored
 	if stored.Valid() {
 		return stored, nil
 	}
+	refusals := refusalRecord{dir: lockDir, clientID: cfg.ClientID}
+	if err := refusals.check(stored); err != nil {
+		return nil, err
+	}
 
-	if l.oauthCfg == nil {
-		meta, err := discover(l.ctx, l.cfg.Issuer, tokenEndpoint)
+	if *oauthCfg == nil {
+		meta, err := discover(ctx, cfg.Issuer, tokenEndpoint)
 		if err != nil {
 			return nil, err
 		}
-		l.oauthCfg = oauthConfig(l.cfg, meta)
+		*oauthCfg = oauthConfig(cfg, meta)
 	}
-	refreshed, err := l.oauthCfg.TokenSource(l.ctx, l.tok).Token()
+	refreshed, err := (*oauthCfg).TokenSource(ctx, stored).Token()
 	if err != nil {
+		refusals.record(stored, err)
 		return nil, err
 	}
-	l.tok = refreshed
-	if _, err := l.store.Save(l.clientID, refreshed); err != nil {
+	if _, err := store.Save(cfg.ClientID, refreshed); err != nil {
 		return refreshed, fmt.Errorf("persist refreshed token: %w", err)
 	}
 	return refreshed, nil
@@ -87,6 +118,10 @@ func (l *lockingTokenSource) Token() (*oauth2.Token, error) {
 //
 // Wrap it with oauth2.NewClient to get an *http.Client that injects and renews
 // the bearer token on every request, so resource code never handles tokens.
+//
+// Where the store is the OS keychain or the fallback file, each refresh runs in
+// a process of its own, in a session of its own. The package documentation
+// says why.
 func TokenSource(ctx context.Context, cfg Config, store *TokenStore) (oauth2.TokenSource, error) {
 	tok, _, err := store.Load(cfg.ClientID)
 	if err != nil {
@@ -94,12 +129,12 @@ func TokenSource(ctx context.Context, cfg Config, store *TokenStore) (oauth2.Tok
 	}
 	ctx, _ = withClient(ctx)
 	return &lockingTokenSource{
-		ctx:      ctx,
-		cfg:      cfg,
-		store:    store,
-		clientID: cfg.ClientID,
-		lockDir:  cfg.stateDir(),
-		tok:      tok,
+		ctx:              ctx,
+		cfg:              cfg,
+		store:            store,
+		lockDir:          cfg.stateDir(),
+		inRefreshProcess: refreshProcessSupported && store.sharedBy != storeInMemory,
+		tok:              tok,
 	}, nil
 }
 
@@ -175,7 +210,14 @@ func ClassifySession(token *oauth2.Token, err error) (SessionState, *oauth2.Toke
 // and a raw OAuth description, and names nothing the user can do. Callers use
 // this to tell the user what fixes it: a new login for a device-grant session,
 // or the secret or the client's registration for a client-credentials one.
+//
+// A refresh token the issuer refused earlier is not presented again, and the
+// error saying so is a refusal too, because the issuer stated it.
 func IsSessionRejected(err error) bool {
+	var earlier *refusedEarlier
+	if errors.As(err, &earlier) {
+		return true
+	}
 	var retrieveErr *oauth2.RetrieveError
 	if !errors.As(err, &retrieveErr) || retrieveErr.ErrorCode == "" || retrieveErr.Response == nil {
 		return false

@@ -82,7 +82,7 @@ nothing behind for every later command to read.
 | How does a person log in | `Login` | the issuer's OIDC discovery document, then the device grant |
 | How does a login open the approval page | `OpenBrowser` | runs the platform's launcher: `xdg-open`, `open`, or the Windows shell |
 | Where did the token go | `TokenStore.Save`, `TokenStore.Load` | the OS keychain, then the mode-600 file in `StateDir` |
-| How do requests get a token | `TokenSource` | the store, then on a refresh the refresh lock and the discovery document |
+| How do requests get a token | `TokenSource` | the store; on a refresh, its refresh process reads the refresh lock, the refusal record and the discovery document |
 | Does the provider still honor the session | `VerifySession` | the same as `TokenSource` |
 | Was this request's error a refused grant | `IsSessionRejected`, `ClassifySession` | the error's chain |
 | What status did the API answer its metadata request with | `MetadataStatusError` | the error's chain |
@@ -234,7 +234,10 @@ would undo the logout.
 Every lock failure degrades to an unlocked refresh, never to an error. That
 covers no state directory, an unwritable one, and a holder still wedged once
 `lockWait` in `lock.go` runs out. The race costs one login, and blocking on a
-wedged holder would cost the CLI.
+wedged holder would cost the CLI. `lockWait` outlasts a healthy holder's slowest
+refresh: a discovery read and a token request, each allowed `requestTimeout`,
+then a keychain write. A waiter that gave up sooner would
+refresh beside a busy holder from the same refresh token.
 
 The lock is what keeps the grant alive, and two tests show it from both sides.
 In both, goroutines in one process stand in for the processes, so neither test
@@ -244,6 +247,60 @@ process would. Together they spend an expired token's refresh token once, and
 the grant survives. With the lock removed they all present that token, and the
 provider revokes the grant. The unlocked run is the control: if it ever stops
 revoking, the locked run has stopped proving anything.
+
+### A refresh runs in a process of its own, so a killed caller cannot strand a rotated token
+
+A CLI can die at any moment: a hook runner's deadline, a subprocess timeout or a
+closed terminal kills it. When it dies after sending a refresh, the provider
+still carries the refresh out. It rotates the refresh token and answers a
+process that is gone. The store keeps the consumed token, the next command
+presents it, and the provider revokes the grant. The lock cannot prevent this,
+because the kernel releases a dead holder's lock at once.
+
+```text
+  caller ── refresh RT1 ──► provider          caller killed: RT2 never saved
+                              │ RT1 → RT2
+  next command ── RT1 ──────► provider        replay: grant revoked
+```
+
+So on Linux and macOS, `TokenSource` starts the CLI's own binary as a detach
+process. The detach process starts the refresh process in a new session and
+exits at once. The refresh process leads its own process group, and the system
+reparents it, so neither a signal to the caller's group nor a walk of the
+caller's process tree reaches it. It ignores `SIGHUP`, `SIGINT`, `SIGTERM` and
+`SIGPIPE`. It takes the lock, re-reads the store, refreshes, saves, writes its
+answer to a pipe, and exits. A killed caller loses only that answer. The next
+command waits on the lock and then reads the saved token.
+
+The package's `init` serves both roles, so a binary needs no change to its
+`main`. A process takes a role only when this package started it with
+`GOCLILOGIN_REFRESH_PROCESS` set. The caller rebuilds the answer's error, so
+`errors.Is`, `errors.As`, `IsSessionRejected` and `ClassifySession` answer as
+they would for a refresh made in the caller. A refresh stays in the caller where
+the store is `NewTestTokenStore`'s memory, where the binary cannot be started
+again, and on Windows.
+
+`TestTokenSource_ACallerKilledMidRefreshLeavesTheRotatedTokenStored` kills a
+real caller process while the provider holds its refresh. The refresh process
+saves the rotated token and the grant survives. Its control kills a caller that
+refreshed in its own process, and the grant is revoked.
+
+### `TokenSource` sends a refused refresh token once
+
+When the provider refuses a refresh with `invalid_grant`, the grant is gone.
+Presenting the same token again earns the same refusal, so every later command
+on the machine would send one more refused request until a person logs in. On
+2026-12-25 one such grant drew 791 refusals within 20 minutes, measured in the
+provider's Traefik access log.
+
+So the refusal is recorded beside the lock, naming the refresh token by its
+SHA-256. `TokenSource` then sends no later refresh of that token. Its error
+reports the recorded refusal instead. `IsSessionRejected` reads that error as a
+refusal, so a status command still reports the session as rejected. Each login
+stores a new refresh token. The record names the old one, so nothing has to
+clear it by hand. Only `invalid_grant` is recorded. Another code, such as
+`invalid_client` while a client's registration is being fixed, may clear
+without a login.
 
 ## `Login` — the device grant, because approval has to work over SSH
 

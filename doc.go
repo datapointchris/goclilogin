@@ -47,6 +47,23 @@
 // uses the winner's token instead of replaying its own. A mutex cannot cover
 // this, because the contention is between processes.
 //
+// # Why a refresh runs in a process of its own
+//
+// A CLI can be killed after it sends a refresh. The provider still rotates the
+// token, the rotated one is never saved, and the next command replays the
+// consumed one. So on Linux and macOS, TokenSource starts the CLI's own binary,
+// which starts the refresh process in a new session and exits. The refresh
+// process ignores termination signals, refreshes under the lock, saves, and
+// answers the caller through a pipe. This package's init serves that role, so a
+// binary needs no change to its main. refreshprocess.go holds the rest.
+//
+// # Why TokenSource sends a refused refresh token once
+//
+// After the provider refuses a refresh token with invalid_grant, the refusal is
+// recorded beside the lock. Later refreshes of that token answer the recorded
+// refusal without a request, and IsSessionRejected reports it. A login stores a
+// new token, and the record names only the old one.
+//
 // # When no person is present
 //
 // A CLI run unattended, by a scheduler for one, has nobody to approve a device

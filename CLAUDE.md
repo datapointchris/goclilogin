@@ -23,7 +23,10 @@ automatically right.
 | `filestore.go` | The mode-600 fallback for hosts with no keyring |
 | `memorykeyring.go` | The in-memory backend behind `NewTestTokenStore` |
 | `lock.go` | The machine-wide refresh lock |
-| `tokensource.go` | `TokenSource`, `VerifySession`, `IsSessionRejected` |
+| `tokensource.go` | `TokenSource`, `VerifySession`, `IsSessionRejected`, and the locked refresh both paths share |
+| `refreshprocess.go` | The refresh process: the `init` serving its two roles, its request and answer, and its error rebuilt in the caller |
+| `refreshprocess_unix.go`, `refreshprocess_other.go` | The new session, the ignored signals and the binary's path on Unix, and the refresh kept in the caller elsewhere |
+| `refusalrecord.go` | The record of each `invalid_grant` refusal, so the refused token is never sent again |
 | `clientcredentials.go` | `ServiceClient` and `ClientCredentialsTokenSource`, for a CLI run by a service |
 | `commandtoken.go` | `CommandTokenSource` and `TokenCommandError`, for a CLI handed its tokens by a command |
 
@@ -44,7 +47,26 @@ automatically right.
 - **Every lock failure degrades to an unlocked refresh, never to an error.**
   Blocking forever on a wedged holder is a worse failure than the race being
   prevented: the race costs one login, the block costs the CLI. `lockWait`
-  bounds it, and is set far past one HTTP round trip.
+  bounds it, and outlasts a healthy holder's slowest refresh: two
+  `requestTimeout`s and a keychain write. With a shorter wait, a waiter
+  refreshes beside a busy holder from the same token. The provider then revokes
+  the grant.
+- **The refresh process finishes every refresh, whatever happens to its
+  caller.** The provider carries out a killed caller's refresh anyway. Only a
+  process that outlives the caller can save the answer. The refresh process
+  starts through a detach process, in a new session, and ignores termination
+  signals. `refreshInOwnProcess` must never kill it when the caller's context
+  ends. `TestTokenSource_ACallerKilledMidRefreshLeavesTheRotatedTokenStored`
+  must keep passing. Its in-caller control must keep revoking, for the same
+  reason as the lock test's control.
+- **The caller rebuilds the refresh process's error with every fact callers
+  test.** `errors.Is` on `ErrNotLoggedIn` and `ErrKeyringRefused`, `errors.As`
+  on `*oauth2.RetrieveError` and `*url.Error`, and `IsSessionRejected` answer as
+  they would in-process. Products turn those facts into a login hint and an exit
+  status. So when the pipe drops a fact, the user is told something else.
+- **Only `invalid_grant` is recorded as a refusal.** It alone says that the
+  grant is gone. A record of any other code would refuse a token that might
+  work again without a login.
 - **The keyring downgrade stays visible.** `Save` returns the `Backend` it used,
   `Load` reports where the token came from, and `Delete` clears both stores.
   There is not always a keyring, so a fallback is needed, and a token that lands

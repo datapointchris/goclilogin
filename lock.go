@@ -9,10 +9,19 @@ import (
 	"github.com/gofrs/flock"
 )
 
-// lockWait bounds how long a process waits for the holder to finish. A refresh
-// is one HTTP round trip, so reaching this means the holder is wedged rather
-// than busy.
-const lockWait = 10 * time.Second
+// keychainWriteAllowance is how long a holder may spend saving the refreshed
+// token. A Secret Service call over D-Bus waits up to 25 seconds for its answer
+// by default, so the allowance sits above that.
+const keychainWriteAllowance = 30 * time.Second
+
+// lockWait bounds how long a process waits for the holder to finish. A holder
+// may spend a whole requestTimeout reading the discovery document, another on
+// the refresh, and then write the keychain. A waiter that gave up sooner would
+// refresh beside a holder that is busy rather than wedged. Both would present
+// one refresh token, and preventing that replay is why the lock exists.
+func lockWait() time.Duration {
+	return 2*requestTimeout + keychainWriteAllowance
+}
 
 // lockPoll is how often a waiter retries. Short enough that the common case — a
 // holder finishing in well under a second — is not padded by it.
@@ -24,9 +33,9 @@ const lockPoll = 20 * time.Millisecond
 //
 // Every failure degrades to an unlocked refresh rather than to an unusable CLI:
 // no state directory, an unwritable one, or a holder still wedged after
-// lockWait. Unlocked is what the lock replaces, so falling back costs nothing
-// that was not already being paid, whereas blocking forever on a wedged peer
-// would be a worse failure than the race being prevented.
+// lockWait. A holder that has outlived every bound it runs under is wedged, and
+// blocking forever on it would be a worse failure than the race being
+// prevented.
 func lockRefresh(dir, clientID string) func() {
 	noop := func() {}
 	if dir == "" {
@@ -37,7 +46,7 @@ func lockRefresh(dir, clientID string) func() {
 	}
 
 	lock := flock.New(filepath.Join(dir, clientID+".refresh.lock"))
-	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait())
 	defer cancel()
 
 	locked, err := lock.TryLockContext(ctx, lockPoll)

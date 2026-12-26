@@ -70,6 +70,35 @@ func (osKeyring) Set(service, user, password string) error {
 func (osKeyring) Get(service, user string) (string, error) { return keyring.Get(service, user) }
 func (osKeyring) Delete(service, user string) error        { return keyring.Delete(service, user) }
 
+// absentKeyring is a keychain that is never there, so every token lives in the
+// fallback file. Several processes share that file, which they cannot do with an
+// in-memory keyring, so a test of the refresh process builds its store on it.
+type absentKeyring struct{}
+
+var errAbsentKeyring = errors.New("no OS keyring is used by this store")
+
+func (absentKeyring) Set(_, _, _ string) error        { return errAbsentKeyring }
+func (absentKeyring) Get(_, _ string) (string, error) { return "", keyring.ErrNotFound }
+func (absentKeyring) Delete(_, _ string) error        { return keyring.ErrNotFound }
+
+// storeSharing says which processes can read a store's tokens, which decides
+// whether a refresh can run in a process of its own. That process builds its
+// own store of the same kind, so it names the kind rather than the store.
+type storeSharing string
+
+const (
+	// storeInMemory is held by one process alone, so its refresh stays there.
+	storeInMemory storeSharing = ""
+
+	// storeInKeyring is the OS keychain with the fallback file, which every
+	// process of this user reads.
+	storeInKeyring storeSharing = "keyring"
+
+	// storeInFile is the fallback file alone, which every process of this user
+	// reads without touching the keychain.
+	storeInFile storeSharing = "file"
+)
+
 // Backend names where a token came from or went. Two stores mean "where is my
 // token" has an answer worth reporting: a login says when it had to fall back,
 // and a status command says which one is in play.
@@ -97,16 +126,44 @@ type TokenStore struct {
 	// from any machine — the alternative is a rule that only ever runs on the
 	// platform nobody runs CI on.
 	goos string
+
+	sharedBy storeSharing
 }
 
 // NewTokenStore returns a store for cfg: the keychain under cfg.KeyringService,
 // with the fallback file inside cfg.StateDir.
 func NewTokenStore(cfg Config) *TokenStore {
 	return &TokenStore{
-		service: cfg.KeyringService,
-		backend: osKeyring{},
-		file:    newFileStore(cfg.stateDir()),
-		goos:    runtime.GOOS,
+		service:  cfg.KeyringService,
+		backend:  osKeyring{},
+		file:     newFileStore(cfg.stateDir()),
+		goos:     runtime.GOOS,
+		sharedBy: storeInKeyring,
+	}
+}
+
+// newFileOnlyTokenStore returns a store for cfg that keeps every token in the
+// fallback file inside cfg.StateDir. Its goos is empty, so diagnoseKeyring never
+// blames a keychain that is present, and Save always reaches the file.
+func newFileOnlyTokenStore(cfg Config) *TokenStore {
+	return &TokenStore{
+		service:  cfg.KeyringService,
+		backend:  absentKeyring{},
+		file:     newFileStore(cfg.stateDir()),
+		sharedBy: storeInFile,
+	}
+}
+
+// newSharedTokenStore builds a refresh process's store, of the kind its caller
+// named.
+func newSharedTokenStore(cfg Config, kind storeSharing) (*TokenStore, error) {
+	switch kind {
+	case storeInKeyring:
+		return NewTokenStore(cfg), nil
+	case storeInFile:
+		return newFileOnlyTokenStore(cfg), nil
+	default:
+		return nil, fmt.Errorf("a refresh process cannot read a store of kind %q", kind)
 	}
 }
 
