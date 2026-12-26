@@ -397,10 +397,12 @@ file token outlives the logout meant to remove it. `Delete` revokes nothing at
 the provider. The machine forgets the token.
 
 The fallback is for a host that may have no keyring. Where a keyring
-demonstrably exists and still refuses, `Save` returns an error naming the fix
-instead of writing plaintext. A macOS login keychain that will not unlock from
-an SSH session is the common case, and the error names
-`security unlock-keychain`. The lock is a condition of the session, but a token
+demonstrably exists and still refuses, `Save` returns an error instead of
+writing plaintext. A macOS login keychain that will not unlock from an SSH
+session is the common case, and there the error names
+`security unlock-keychain`. Any other macOS keychain failure names no fix,
+because its cause is not known. Its error carries the keychain's own failure
+instead. The lock is a condition of the session, but a token
 written to the file outlives it, because `Load` prefers the keyring only while
 the keyring holds something. So the plaintext copy would go on being used long
 after the reason for it had gone.
