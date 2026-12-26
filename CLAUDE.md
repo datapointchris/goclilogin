@@ -98,9 +98,11 @@ automatically right.
   provider proves nothing about the grant, and reporting it as live or rejected
   is the defect `VerifySession` was written to fix. x/oauth2 returns a
   `RetrieveError` for every non-2xx answer, a proxy's 502 page included.
-  `IsSessionRejected` therefore needs an OAuth error code on a status that is
-  neither a 5xx nor a 429. Matching the type alone sends someone to log in
-  again, or to rotate a secret, during an outage.
+  `IsSessionRejected` therefore needs an OAuth error code on a status below
+  500, and no answer that asks the client to wait. `providerAsksToWait` owns
+  that last test: a 429, or the code `temporarily_unavailable`. The poll's
+  back-off asks the same function. Matching the type alone sends someone to log
+  in again, or to rotate a secret, during an outage.
 - **`ClientCredentialsTokenSource` persists nothing and reads no environment.**
   Its tokens live in process memory and are requested again once expired, so a
   service's token never outlives the run that fetched it. The secret is an

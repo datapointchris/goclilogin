@@ -220,9 +220,11 @@ func ClassifySession(token *oauth2.Token, err error) (SessionState, *oauth2.Toke
 // IsSessionRejected reports whether err, anywhere in its chain, is the provider
 // stating that it refuses to issue a token. x/oauth2 returns a RetrieveError
 // for every non-2xx answer, so the type alone proves nothing. A refusal is an
-// OAuth error code on any answer but a 5xx or a 429. Those two say the server
-// failed or is shedding load, so a code they carry is about the moment rather
-// than the grant. A proxy's 502 page carries no code at all.
+// OAuth error code on any answer but a 5xx, and on no answer that
+// providerAsksToWait reads as asking the client to wait. A 5xx says the server
+// failed, and a 429 or temporarily_unavailable says it is shedding load. Each
+// is about the moment rather than the grant. A proxy's 502 page carries no
+// code at all.
 //
 // A code on a 200 counts too: x/oauth2 accepts one there, and some providers
 // send it.
@@ -245,5 +247,5 @@ func IsSessionRejected(err error) bool {
 		return false
 	}
 	status := retrieveErr.Response.StatusCode
-	return status < http.StatusInternalServerError && status != http.StatusTooManyRequests
+	return status < http.StatusInternalServerError && !providerAsksToWait(status, retrieveErr.ErrorCode)
 }

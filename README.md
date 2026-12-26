@@ -366,8 +366,10 @@ reaches a command as that request's error. That error carries a URL and a raw
 OAuth description, and names nothing the user can do about it.
 
 `IsSessionRejected` counts only a refusal the provider states: an OAuth error
-code, on any answer but a 5xx or a 429. x/oauth2 returns `*oauth2.RetrieveError`
-for a proxy's 502 page and for a provider shedding load as well. Neither says
+code, on any answer but a 5xx or a 429. The code `temporarily_unavailable` is
+never a refusal, on any status, because it asks the client to try again later.
+x/oauth2 returns `*oauth2.RetrieveError` for a proxy's 502 page and for a
+provider shedding load as well. Neither says
 anything about the grant, so both are `SessionUnverified`, and an outage sends
 nobody to log in again. `ClassifySession` applies the same reading to a
 `Token()` call's result.

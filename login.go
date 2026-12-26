@@ -195,13 +195,21 @@ type backOffAsSlowDown struct {
 	next http.RoundTripper
 }
 
+// providerAsksToWait reports whether a token endpoint's answer asks the client
+// to try again later: an HTTP 429, or the OAuth error temporarily_unavailable
+// on any status. Such an answer is about the moment, never about the grant.
+// The poll backs off on it, and IsSessionRejected does not read it as a refusal.
+func providerAsksToWait(status int, code string) bool {
+	return status == http.StatusTooManyRequests || code == "temporarily_unavailable"
+}
+
 func (t backOffAsSlowDown) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.next.RoundTrip(req)
 	if err != nil || resp.StatusCode < 300 {
 		return resp, err
 	}
-	asksToWait := resp.StatusCode == http.StatusTooManyRequests
-	if !asksToWait {
+	var code string
+	if resp.StatusCode != http.StatusTooManyRequests {
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
 		if err != nil {
@@ -211,9 +219,11 @@ func (t backOffAsSlowDown) RoundTrip(req *http.Request) (*http.Response, error) 
 		var answer struct {
 			Error string `json:"error"`
 		}
-		asksToWait = json.Unmarshal(data, &answer) == nil && answer.Error == "temporarily_unavailable"
+		if json.Unmarshal(data, &answer) == nil {
+			code = answer.Error
+		}
 	}
-	if !asksToWait {
+	if !providerAsksToWait(resp.StatusCode, code) {
 		return resp, nil
 	}
 	_ = resp.Body.Close()

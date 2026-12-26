@@ -174,6 +174,7 @@ func TestClientCredentialsTokenSource_OnlyARefusalTheProviderStatesIsRejected(t 
 		{name: "proxy 401 page", secret: serviceSecret, scope: "prod.items.read", failWith: http.StatusUnauthorized, failBody: "<html>401</html>", want: SessionUnverified},
 		{name: "proxy 502 page", secret: serviceSecret, scope: "prod.items.read", failWith: http.StatusBadGateway, failBody: "<html>502</html>", want: SessionUnverified},
 		{name: "provider 503 with a code", secret: serviceSecret, scope: "prod.items.read", failWith: http.StatusServiceUnavailable, failBody: `{"error":"temporarily_unavailable"}`, want: SessionUnverified},
+		{name: "provider 400 asking to wait", secret: serviceSecret, scope: "prod.items.read", failWith: http.StatusBadRequest, failBody: `{"error":"temporarily_unavailable"}`, want: SessionUnverified},
 		{name: "provider 429 with a code", secret: serviceSecret, scope: "prod.items.read", failWith: http.StatusTooManyRequests, failBody: `{"error":"slow_down"}`, want: SessionUnverified},
 	}
 	for _, tc := range cases {
