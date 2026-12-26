@@ -186,9 +186,10 @@ func LoadDeployment(ctx context.Context, product, api string) (Deployment, error
 // path is the caller's choice, such as a file a product's own variable names.
 // This package consults nothing else: no environment variable and no
 // compiled-in address. A file that does not exist sets nothing. A file setting
-// token_command needs only api, since the CLI never logs in. A value the file
-// lacks is ErrNotConfigured, wrapped with the `<product> auth login <url>`
-// command that fills it in. The Deployment returned beside that error still
+// token_command needs only api, since the CLI never logs in, and lacking it is
+// ErrNotConfigured naming the api line to add. Any other value the file lacks
+// is ErrNotConfigured, wrapped with the `<product> auth login <url>` command
+// that fills it in. The Deployment returned beside that error still
 // carries Path and whatever the file did set, so a status command can show what
 // is missing.
 //
@@ -218,6 +219,12 @@ func LoadDeploymentFrom(ctx context.Context, product, path, api string) (Deploym
 		if key.setting(&d).Value == "" {
 			missing = append(missing, key.name)
 		}
+	}
+	if len(missing) > 0 && d.HandsTokens() {
+		// DeploymentForLogin refuses a file setting token_command, so the
+		// reader writes api.
+		return d, fmt.Errorf("%w: %s sets token_command but no api; add api = \"<URL of the API that token_command's tokens are for>\" to %s",
+			ErrNotConfigured, path, path)
 	}
 	if len(missing) > 0 {
 		return d, fmt.Errorf("%w: %s sets no %s; run `%s auth login <url>`",
