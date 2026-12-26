@@ -69,12 +69,12 @@ func (c Config) stateDir() string {
 // product "myapp" on a host reporting "laptop.example.lan" gives
 // "myapp-cli-laptop". A machine whose hostname differs from its logical name
 // overrides the result rather than relying on it.
+//
+// A host that reports no hostname gets the bare prefix, "myapp-cli-". An API
+// accepts a person's token only from a client id starting with that prefix, so
+// the id is still one the API accepts.
 func ClientID(product string) string {
-	host := shortHostname()
-	if host == "" {
-		return product + "-cli"
-	}
-	return clientid.PersonPrefix(product) + host
+	return clientid.PersonPrefix(product) + shortHostname()
 }
 
 // shortHostname is the hostname's first label, lowercased, or "" where the OS
