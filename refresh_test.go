@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"
 )
 
@@ -258,29 +259,44 @@ func TestTokenSource_ConcurrentProcessesRefreshOnce(t *testing.T) {
 
 // The refreshed token has to reach the keychain, or the next process starts
 // from the token this one consumed and replays it.
+//
+// A consumer's test may call keyring.MockInit and use NewTokenStore. That
+// mock lives in the test binary alone, so the refresh has to stay there too. A
+// refresh process would read the machine's real keychain and find no login.
 func TestTokenSource_PersistsTheRefreshedToken(t *testing.T) {
-	idp := newRotatingIDP(t, "rt-initial")
-	cfg := testConfig(t, idp.server.URL)
-	store := NewTestTokenStore(cfg)
-	seedExpiredToken(t, store, cfg.ClientID, "rt-initial")
+	stores := map[string]func(Config) *TokenStore{
+		"memory store": NewTestTokenStore,
+		"go-keyring's mock behind NewTokenStore": func(cfg Config) *TokenStore {
+			keyring.MockInit()
+			return NewTokenStore(cfg)
+		},
+	}
+	for name, newStore := range stores {
+		t.Run(name, func(t *testing.T) {
+			idp := newRotatingIDP(t, "rt-initial")
+			cfg := testConfig(t, idp.server.URL)
+			store := newStore(cfg)
+			seedExpiredToken(t, store, cfg.ClientID, "rt-initial")
 
-	source, err := TokenSource(context.Background(), cfg, store)
-	if err != nil {
-		t.Fatalf("TokenSource: %v", err)
-	}
-	if _, err := source.Token(); err != nil {
-		t.Fatalf("Token: %v", err)
-	}
+			source, err := TokenSource(context.Background(), cfg, store)
+			if err != nil {
+				t.Fatalf("TokenSource: %v", err)
+			}
+			if _, err := source.Token(); err != nil {
+				t.Fatalf("Token: %v", err)
+			}
 
-	stored, _, err := store.Load(cfg.ClientID)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if stored.AccessToken != "at-1" {
-		t.Errorf("stored access token = %q, want at-1", stored.AccessToken)
-	}
-	if stored.RefreshToken != "rt-1" {
-		t.Errorf("stored refresh token = %q, want the rotated rt-1", stored.RefreshToken)
+			stored, _, err := store.Load(cfg.ClientID)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if stored.AccessToken != "at-1" {
+				t.Errorf("stored access token = %q, want at-1", stored.AccessToken)
+			}
+			if stored.RefreshToken != "rt-1" {
+				t.Errorf("stored refresh token = %q, want the rotated rt-1", stored.RefreshToken)
+			}
+		})
 	}
 }
 

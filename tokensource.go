@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"testing"
 
 	"golang.org/x/oauth2"
 )
@@ -30,8 +31,9 @@ type lockingTokenSource struct {
 
 	// inRefreshProcess sends each refresh to a process of its own, so a caller
 	// killed partway through cannot strand a rotated token.
-	// It is false where the store lives in this process's memory, or where the
-	// platform cannot start a process that outlives its caller.
+	// It is false where refreshProcessReaches says another process cannot reach
+	// the store, or where the platform cannot start a process that outlives its
+	// caller.
 	inRefreshProcess bool
 
 	// mu serializes the goroutines inside one process; the file lock serializes
@@ -133,9 +135,29 @@ func TokenSource(ctx context.Context, cfg Config, store *TokenStore) (oauth2.Tok
 		cfg:              cfg,
 		store:            store,
 		lockDir:          cfg.stateDir(),
-		inRefreshProcess: refreshProcessSupported && store.sharedBy != storeInMemory,
+		inRefreshProcess: refreshProcessSupported && refreshProcessReaches(store.sharedBy),
 		tok:              tok,
 	}, nil
+}
+
+// refreshProcessReaches reports whether a refresh process reads the same tokens
+// as this process from a store shared this way.
+//
+// In a test binary the keyring may be go-keyring's in-memory mock, which
+// keyring.MockInit installs and no other process sees. A refresh process there
+// would read the machine's real keychain instead. Holding a real login under the
+// test's client, it would refresh that login against the test's provider. So in
+// a test binary only the file store reaches a refresh process.
+func refreshProcessReaches(kind storeSharing) bool {
+	switch kind {
+	case storeInFile:
+		return true
+	case storeInKeyring:
+		return !testing.Testing()
+	case storeInMemory:
+		return false
+	}
+	return false
 }
 
 // SessionState is what asking the provider for a usable token established.

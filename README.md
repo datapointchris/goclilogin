@@ -276,9 +276,17 @@ The package's `init` serves both roles, so a binary needs no change to its
 `main`. A process takes a role only when this package started it with
 `GOCLILOGIN_REFRESH_PROCESS` set. The caller rebuilds the answer's error, so
 `errors.Is`, `errors.As`, `IsSessionRejected` and `ClassifySession` answer as
-they would for a refresh made in the caller. A refresh stays in the caller where
-the store is `NewTestTokenStore`'s memory, where the binary cannot be started
-again, and on Windows.
+they would for a refresh made in the caller. A refresh stays in the caller in
+four cases:
+
+- the store is `NewTestTokenStore`'s memory
+- a test binary's store is the keychain
+- the binary cannot be started again
+- Windows
+
+A test binary's keyring may be go-keyring's `MockInit` mock. Its refresh
+process would read the machine's real keychain instead. With a real login under
+the test's client, it would refresh that login against the test's provider.
 
 `TestTokenSource_ACallerKilledMidRefreshLeavesTheRotatedTokenStored` kills a
 real caller process while the provider holds its refresh. The refresh process
