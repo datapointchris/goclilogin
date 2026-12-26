@@ -64,6 +64,12 @@ automatically right.
   on `*oauth2.RetrieveError` and `*url.Error`, and `IsSessionRejected` answer as
   they would in-process. Products turn those facts into a login hint and an exit
   status. So when the pipe drops a fact, the user is told something else.
+- **In a test binary, only the file store reaches a refresh process.** When a
+  consumer's test calls go-keyring's `MockInit`, only the test binary sees that
+  mock. A refresh process would read the real keychain, and could refresh a
+  real login against the test's provider. `refreshProcessReaches` holds the
+  rule, and the mock case of `TestTokenSource_PersistsTheRefreshedToken` fails
+  without it.
 - **Only `invalid_grant` is recorded as a refusal.** It alone says that the
   grant is gone. A record of any other code would refuse a token that might
   work again without a login.
