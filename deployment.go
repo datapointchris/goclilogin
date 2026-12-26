@@ -286,9 +286,10 @@ func DeploymentForLogin(ctx context.Context, product, api, clientID string) (Dep
 //     ClientID(product).
 //
 // A value the user typed that differs from the file's is refused, naming the
-// file to edit, because login never rewrites what the file says. A file reached
-// through a symlink is refused whenever Save would write to it, so the refusal
-// comes before the user approves a grant rather than after. Print the result
+// file to edit, because login never rewrites what the file says. A config file
+// or product directory that is a symlink is refused whenever Save would write
+// to it, so the refusal comes before the user approves a grant rather than
+// after. A link higher in the path is not detected. Print the result
 // before the device grant starts, so the login server is on screen before
 // anything is sent to it, and Save it once the grant succeeds.
 func DeploymentForLoginFrom(ctx context.Context, product, path, api, clientID string) (Deployment, error) {
@@ -368,8 +369,9 @@ func DeploymentForLoginFrom(ctx context.Context, product, path, api, clientID st
 // duplicated. The keys still missing go at the top of the file, where TOML
 // reads them as top-level keys whatever tables follow.
 //
-// A config file reached through a symlink is refused, as DeploymentForLogin
-// refuses it before the grant. A link created while the login waited is the
+// A config file or product directory that is a symlink is refused, as
+// DeploymentForLogin refuses it before the grant. A link higher in the path is
+// not detected. A link created while the login waited is the
 // case left for Save.
 func (d Deployment) Save() error {
 	if d.Path == "" {
@@ -452,7 +454,8 @@ func refuseLink(link, path string, missing loginKeys) error {
 }
 
 // symlinkOnPath returns the config file or the product directory holding it,
-// whichever is a symlink, or "" where neither is.
+// whichever is a symlink, or "" where neither is. It checks no directory above
+// the product directory.
 func symlinkOnPath(path string) string {
 	for _, candidate := range []string{path, filepath.Dir(path)} {
 		if info, err := os.Lstat(candidate); err == nil && info.Mode()&fs.ModeSymlink != 0 {

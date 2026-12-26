@@ -121,12 +121,14 @@ automatically right.
   from the file's must list the file's issuer in its RFC 9728 metadata, or
   `LoadDeployment` refuses before any request carries a token. The flag stays
   usable for a development API trusting the same login server.
-- **Login never writes through a symlink.** A link means a config manager owns
-  the file, and its source may be shared by every machine. A client id written
-  there becomes every machine's, which ends one client per machine.
-  `DeploymentForLogin` refuses the link before the grant whenever `Save` would
-  write, and the refusal offers `api` and `issuer` as lines for the source but
-  never `client_id`.
+- **Login never writes through a symlinked config file or product directory.**
+  A link means a config manager owns the file, and its source may be shared by
+  every machine. A client id written there becomes every machine's, which ends
+  one client per machine. `symlinkOnPath` checks those two paths and no other.
+  It does not detect a link higher in the path, such as `$XDG_CONFIG_HOME`
+  itself. `DeploymentForLogin` refuses the link before the grant whenever
+  `Save` would write, and the refusal offers `api` and `issuer` as lines for
+  the source but never `client_id`.
 - **A login waiting for approval outlives a rate limit.** x/oauth2's poll
   returns on every answer but `authorization_pending` and `slow_down`, so
   `pollForApproval` polls through a client that turns a 429 or

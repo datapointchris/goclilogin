@@ -68,7 +68,7 @@ The first run needs three things from outside the CLI:
 - The API serves RFC 9728 protected-resource metadata naming its login server.
   A `config.toml` that already sets `issuer` skips this.
 
-When a config file reached through a symlink still lacks a value,
+When a symlinked config file or product directory still lacks a value,
 `DeploymentForLogin` refuses it before the grant starts. `Deployment.Save` waits
 for the grant because a login refused for an unregistered client should leave
 nothing behind for every later command to read.
@@ -190,8 +190,9 @@ first, so a key written while the login waited for approval is kept rather than
 duplicated.
 
 A config file reached through a symlink is refused before the grant, whenever
-`Save` would write to it. The same holds for a symlinked product directory. A
-link means a config manager owns the file, and its source may be shared by every
+`Save` would write to it. The same holds for a symlinked product directory.
+Login checks only those two paths. It does not detect a link higher in the
+path, such as `$XDG_CONFIG_HOME` itself. A link means a config manager owns the file, and its source may be shared by every
 machine it manages. A client id written there would become every machine's, so
 one revocation would log them all out. The refusal offers `api` and `issuer` as
 lines to add to the source. It says the client id belongs wherever the manager
