@@ -54,7 +54,8 @@ func ClientCredentialsTokenSource(ctx context.Context, client ServiceClient, sec
 		return nil, fmt.Errorf("client credentials for %s need a client secret", client.ClientID)
 	}
 	if len(client.Scopes) == 0 {
-		return nil, fmt.Errorf("client credentials for %s need at least one scope", client.ClientID)
+		return nil, fmt.Errorf("client credentials for %s need at least one scope, and this grant defaults none; set ServiceClient.Scopes to the scopes the client is registered for",
+			client.ClientID)
 	}
 	ctx, _ = withClient(ctx)
 	meta, err := discover(ctx, client.Issuer, tokenEndpoint)

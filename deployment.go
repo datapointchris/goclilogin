@@ -231,7 +231,14 @@ func LoadDeploymentFrom(ctx context.Context, product, path, api string) (Deploym
 		fileAPI, _ := normalizeAPI(file.API)
 		if d.API.Value != fileAPI {
 			if d.Issuer.Value == "" {
-				return d, fmt.Errorf("%s sets no issuer, so --api %s cannot be checked before a token is sent to it", path, d.API.Value)
+				// Only a file setting token_command reaches here without an
+				// issuer, so login cannot fill it in: the reader adds it.
+				remedy := fmt.Sprintf("add issuer = \"<URL of the login server that signs token_command's tokens>\" to %s", path)
+				if fileAPI != "" {
+					remedy += fmt.Sprintf(", or drop --api to use the file's api %s", fileAPI)
+				}
+				return d, fmt.Errorf("%s sets no issuer, so --api %s cannot be checked before a token is sent to it; %s",
+					path, d.API.Value, remedy)
 			}
 			if err := requireTrustedIssuer(ctx, d.API.Value, d.Issuer.Value, path); err != nil {
 				return d, err

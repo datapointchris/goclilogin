@@ -83,7 +83,9 @@ func discover(ctx context.Context, issuer string, required ...metadataEndpoint) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return providerMetadata{}, fmt.Errorf("identity provider discovery returned %s", onTerminalLine(resp.Status))
+		shown := onTerminalLine(discoURL)
+		return providerMetadata{}, fmt.Errorf("identity provider discovery at %s returned %s; run `curl -i %s` to see what the issuer serves there",
+			shown, onTerminalLine(resp.Status), shown)
 	}
 	var meta providerMetadata
 	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil {
