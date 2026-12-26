@@ -203,12 +203,30 @@ func TestClientCredentialsTokenSource_OnlyARefusalTheProviderStatesIsRejected(t 
 
 // A token endpoint that accepts the connection and never answers fails the
 // request at requestTimeout, and says nothing about the grant. Without the
-// bound, a scheduled run whose context has no deadline hangs for good.
+// bound, a scheduled run whose context has no deadline hangs for good. The
+// bound holds for a caller's own client with no timeout too.
 func TestClientCredentialsTokenSource_AProviderThatNeverAnswersIsUnverified(t *testing.T) {
 	previous := requestTimeout
 	requestTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { requestTimeout = previous })
 
+	callerClient := &http.Client{}
+	contexts := map[string]context.Context{
+		"the package's own client":          context.Background(),
+		"a caller's client with no timeout": context.WithValue(context.Background(), oauth2.HTTPClient, callerClient),
+	}
+	for name, ctx := range contexts {
+		t.Run(name, func(t *testing.T) {
+			assertNeverAnsweringProviderIsUnverified(t, ctx)
+		})
+	}
+	if callerClient.Timeout != 0 {
+		t.Errorf("the caller's client was modified: Timeout = %v", callerClient.Timeout)
+	}
+}
+
+func assertNeverAnsweringProviderIsUnverified(t *testing.T, ctx context.Context) {
+	t.Helper()
 	var server *httptest.Server
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
@@ -223,7 +241,7 @@ func TestClientCredentialsTokenSource_AProviderThatNeverAnswersIsUnverified(t *t
 	server = httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	source, err := ClientCredentialsTokenSource(context.Background(), ServiceClient{Issuer: server.URL, ClientID: serviceClientID, Scopes: []string{"prod.items.read"}}, serviceSecret)
+	source, err := ClientCredentialsTokenSource(ctx, ServiceClient{Issuer: server.URL, ClientID: serviceClientID, Scopes: []string{"prod.items.read"}}, serviceSecret)
 	if err != nil {
 		t.Fatalf("ClientCredentialsTokenSource: %v", err)
 	}

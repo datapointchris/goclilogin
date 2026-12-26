@@ -90,9 +90,11 @@ nothing behind for every later command to read.
 | How does a CLI use tokens a broker hands it | `CommandTokenSource` | the stdout of `token_command` from the config file |
 | How do I test my commands without the keychain | `NewTestTokenStore` | an in-memory map |
 
-Each request any of these makes goes through the `*http.Client` the context
-carries under `oauth2.HTTPClient`, where the caller set one. Otherwise it goes
-through a client that gives up after `requestTimeout`, set in `login.go`. A
+Each request any of these makes gives up after `requestTimeout`, set in
+`login.go`. Where the context carries an `*http.Client` under
+`oauth2.HTTPClient`, requests go through a copy of it. That copy has
+`requestTimeout` as its timeout unless the caller's own timeout is shorter.
+The caller's client is left as it is. A
 provider that accepts the connection and never answers then fails the command
 rather than holding it, and `ClassifySession` reads that failure as
 `SessionUnverified`. The bound is per request, so a device login still waits

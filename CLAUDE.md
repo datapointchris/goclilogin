@@ -94,6 +94,15 @@ automatically right.
   keyring. Reporting a locked keychain as `ErrNotLoggedIn` alone sends the user
   to re-authenticate against a store that was never the problem. `Delete` returns the diagnosis where a keyring the
   host has refused, because the token is still in it after the file is cleared.
+- **Every HTTP request this package sends goes through `withClient`, and
+  `requestTimeout` bounds each one, with no exception.** Code that sends a
+  request takes its client from `withClient`, or passes x/oauth2 the context
+  that `withClient` returned. It never uses `http.DefaultClient`, `http.Get` or
+  a client of its own. Where a caller set its own `oauth2.HTTPClient`,
+  `withClient` uses a shallow copy that has `requestTimeout` as its timeout,
+  unless the caller's timeout is shorter. The caller's client is never
+  modified. An unbounded request lets a provider that never answers hold the
+  command for good. It also lets a refresh outlast `lockWait`.
 - **`SessionUnverified` is never folded into the other two.** An unreachable
   provider proves nothing about the grant, and reporting it as live or rejected
   is the defect `VerifySession` was written to fix. x/oauth2 returns a
@@ -173,7 +182,7 @@ automatically right.
   revokes it.
 - **`x/oauth2` reaches the issuer's token and device authorization endpoints.**
   Every request it makes goes through the client that `withClient` puts on the
-  context, so the timeout bounds each one. It runs the device grant, the
+  context, so `requestTimeout` bounds each one. It runs the device grant, the
   refresh and the client-credentials grant. Hand-rolling those would mean
   re-deriving RFC 8628 polling and RFC 6749 error handling on the credential
   path. It is maintained by the Go team and adds no module to `go.mod` beyond

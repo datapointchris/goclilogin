@@ -22,22 +22,30 @@ type providerMetadata struct {
 	DeviceAuthorizationEndpoint string `json:"device_authorization_endpoint"`
 }
 
-// requestTimeout bounds each request this package makes through a client it
-// chose. A provider that accepts the connection and never answers would
-// otherwise hold the command until its context ends, which for a command's
-// context is often never.
+// requestTimeout bounds each request this package makes. A provider that
+// accepts the connection and never answers would otherwise hold the command
+// until its context ends, which for a command's context is often never.
 var requestTimeout = 30 * time.Second
 
-// withClient is ctx carrying the client every request here goes through: the
-// caller's oauth2.HTTPClient where it set one, and otherwise one bounded by
-// requestTimeout. x/oauth2 reads the same context key, so the token requests
-// it makes are bounded too.
+// withClient is ctx carrying the client every HTTP request this package sends
+// goes through, and that client. Every one is bounded by requestTimeout. Where
+// the caller set an oauth2.HTTPClient with no timeout or a longer one, the
+// client is a shallow copy of it with requestTimeout as its Timeout, so its
+// transport, jar and redirect policy still apply. The caller's own client is
+// never modified. A caller's shorter timeout is kept. x/oauth2 reads the same
+// context key, so the token requests it makes are bounded too.
 func withClient(ctx context.Context) (context.Context, *http.Client) {
-	if client, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok && client != nil {
-		return ctx, client
+	caller, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	if !ok || caller == nil {
+		client := &http.Client{Timeout: requestTimeout}
+		return context.WithValue(ctx, oauth2.HTTPClient, client), client
 	}
-	client := &http.Client{Timeout: requestTimeout}
-	return context.WithValue(ctx, oauth2.HTTPClient, client), client
+	if caller.Timeout > 0 && caller.Timeout <= requestTimeout {
+		return ctx, caller
+	}
+	bounded := *caller
+	bounded.Timeout = requestTimeout
+	return context.WithValue(ctx, oauth2.HTTPClient, &bounded), &bounded
 }
 
 // metadataEndpoint is one endpoint a discovery document may advertise, named

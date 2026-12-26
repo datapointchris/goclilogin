@@ -75,10 +75,11 @@
 //
 // # Every request is bounded
 //
-// Each request this package makes goes through the *http.Client a context
-// carries under oauth2.HTTPClient, where the caller set one. Otherwise it goes
-// through a client that gives up after requestTimeout, set in login.go. A
-// provider that accepts the connection and never answers then fails the
+// Each request this package makes gives up after requestTimeout, set in
+// login.go. Where the caller's context carries an *http.Client under
+// oauth2.HTTPClient, requests go through a copy of it. That copy has
+// requestTimeout as its Timeout unless the caller's own timeout is shorter.
+// The caller's client is left as it is. A provider that accepts the connection and never answers then fails the
 // command rather than holding it, and the failure classifies as
 // SessionUnverified. A device login still waits for approval until the device
 // code expires or its context ends, because the bound is per request.
