@@ -89,11 +89,13 @@ func discover(ctx context.Context, issuer string, required ...metadataEndpoint) 
 	}
 	var meta providerMetadata
 	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil {
-		return providerMetadata{}, err
+		return providerMetadata{}, fmt.Errorf("read the identity provider's discovery document at %s: %w", onTerminalLine(discoURL), err)
 	}
 	for _, endpoint := range required {
 		if endpoint.url(meta) == "" {
-			return providerMetadata{}, fmt.Errorf("identity provider does not advertise a %s", endpoint.name)
+			shown := onTerminalLine(discoURL)
+			return providerMetadata{}, fmt.Errorf("identity provider discovery at %s advertises no %s; run `curl %s` to see what the issuer advertises there",
+				shown, endpoint.name, shown)
 		}
 	}
 	return meta, nil
