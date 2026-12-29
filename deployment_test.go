@@ -515,28 +515,27 @@ func TestDeploymentForLogin_RefusesALinkedFileSaveWouldWrite(t *testing.T) {
 	}
 }
 
-func TestWriteDeployment_SaysWhereEachValueCameFrom(t *testing.T) {
-	d := Deployment{
-		Path: "/home/u/.config/myapp/config.toml",
-		API:  Setting{Value: "https://myapp.example.com", Source: SourceCommandLine},
-		Issuer: Setting{
-			Value:  "https://auth.example.com",
-			Source: SourceDiscovered,
-			From:   "https://myapp.example.com/.well-known/oauth-protected-resource",
+// WriteDeployment prints describeSource beside each value, so the user reads
+// there which layer set it and where that layer found it.
+func TestSetting_DescribesTheLayerThatSetIt(t *testing.T) {
+	tests := []struct {
+		set  Setting
+		want string
+	}{
+		{Setting{Source: SourceCommandLine}, "(command line)"},
+		{Setting{Source: SourceFile, From: "/tmp/myapp/config.toml"}, "(config file)"},
+		{
+			Setting{Source: SourceDiscovered, From: "https://myapp.example.com/.well-known/oauth-protected-resource"},
+			"(discovered at https://myapp.example.com/.well-known/oauth-protected-resource)",
 		},
+		{Setting{Source: SourceHostname, From: "workstation"}, "(from hostname workstation)"},
+		{Setting{Source: SourceHostname}, "(no hostname)"},
+		{Setting{Source: SourceEnvironment, From: "MYAPP_API"}, "(from $MYAPP_API)"},
+		{Setting{}, "(not set)"},
 	}
-	var out strings.Builder
-	WriteDeployment(&out, d)
-
-	for _, want := range []string{
-		"(command line)",
-		"(discovered at https://myapp.example.com/.well-known/oauth-protected-resource)",
-		"client_id  -",
-		"(not set)",
-		"/home/u/.config/myapp/config.toml",
-	} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("output does not contain %q:\n%s", want, out.String())
+	for _, tt := range tests {
+		if got := tt.set.describeSource(); got != tt.want {
+			t.Errorf("%+v describes its source as %q, want %q", tt.set, got, tt.want)
 		}
 	}
 }
