@@ -138,8 +138,12 @@ product's path. An explicit `--api` outranks the file, and that is the whole
 precedence. A value the file lacks is `ErrNotConfigured`, naming
 `<product> auth login <url>`. The `Deployment` returned beside that error
 still carries the path and whatever the file set, so a status command can show
-what is missing. No environment variable supplies a value, and no address is
-compiled in. An address compiled into a binary points every copy of it at one
+what is missing. An api the user typed, as `--api` or as login's URL, that is
+not an http or https URL is refused with an error matching `ErrMistypedAPI`. A
+CLI can then exit as it does for any other mistake in the command line. A
+malformed api read from the file does not match it. No environment variable
+supplies a value, and no address is compiled in. An address compiled into a
+binary points every copy of it at one
 deployment, a stranger's included. An environment variable is a second place a
 value can come from, and a stale export gives no sign it is there.
 

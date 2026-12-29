@@ -146,6 +146,56 @@ func TestLoadDeployment_AMissingValueNamesTheLoginCommand(t *testing.T) {
 	}
 }
 
+// A caller reads ErrMistypedAPI to exit as for a mistake in the command line,
+// so only an api the user typed carries it.
+func TestAMalformedAPIIsMistypedOnlyWhereTheUserTypedIt(t *testing.T) {
+	file := `api = "https://myapp.example.com"
+issuer = "https://auth.example.com"
+client_id = "myapp-cli-workstation"
+`
+	tests := []struct {
+		name         string
+		file         string
+		resolve      func() error
+		wantMistyped bool
+	}{
+		{name: "login's URL with no file", resolve: func() error {
+			_, err := DeploymentForLogin(t.Context(), "myapp", "notaurl", "")
+			return err
+		}, wantMistyped: true},
+		{name: "login's URL beside the file's api", file: file, resolve: func() error {
+			_, err := DeploymentForLogin(t.Context(), "myapp", "notaurl", "")
+			return err
+		}, wantMistyped: true},
+		{name: "--api", file: file, resolve: func() error {
+			_, err := LoadDeployment(t.Context(), "myapp", "notaurl")
+			return err
+		}, wantMistyped: true},
+		{name: "the file's api", file: `api = "notaurl"
+issuer = "https://auth.example.com"
+client_id = "myapp-cli-workstation"
+`, resolve: func() error {
+			_, err := LoadDeployment(t.Context(), "myapp", "")
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configHome(t)
+			if tt.file != "" {
+				writeConfig(t, "myapp", tt.file)
+			}
+			err := tt.resolve()
+			if err == nil {
+				t.Fatal("a malformed api was accepted")
+			}
+			if got := errors.Is(err, ErrMistypedAPI); got != tt.wantMistyped {
+				t.Errorf("errors.Is(%v, ErrMistypedAPI) = %v, want %v", err, got, tt.wantMistyped)
+			}
+		})
+	}
+}
+
 func TestDeploymentForLogin_FillsABareFileThatSaveThenServes(t *testing.T) {
 	configHome(t)
 	api := serveMetadata(t, func(base string) *protectedResourceMetadata {

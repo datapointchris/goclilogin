@@ -24,6 +24,20 @@ import (
 // it in.
 var ErrNotConfigured = errors.New("not configured")
 
+// ErrMistypedAPI marks an api the user typed, as --api or as the URL given to
+// login, that is not an http or https URL. A caller can then report it as a
+// mistake in the command line rather than a failed run. A malformed api read
+// from the config file is not marked, because nothing the user typed caused it.
+var ErrMistypedAPI = errors.New("mistyped api")
+
+// mistypedAPI marks err as [ErrMistypedAPI] while leaving its message alone.
+type mistypedAPI struct{ err error }
+
+func (m mistypedAPI) Error() string { return m.err.Error() }
+
+// Unwrap returns both, so errors.Is finds ErrMistypedAPI and the cause alike.
+func (m mistypedAPI) Unwrap() []error { return []error{ErrMistypedAPI, m.err} }
+
 // Source names the layer that set a Setting.
 type Source string
 
@@ -326,7 +340,7 @@ func DeploymentForLoginFrom(ctx context.Context, product, path, api, clientID st
 		if api != "" {
 			given, err := normalizeAPI(api)
 			if err != nil {
-				return Deployment{}, err
+				return Deployment{}, mistypedAPI{err}
 			}
 			if given != d.API.Value {
 				return Deployment{}, fmt.Errorf("%s already sets api = %q; edit it there to log in to %s",
@@ -336,7 +350,7 @@ func DeploymentForLoginFrom(ctx context.Context, product, path, api, clientID st
 	case api != "":
 		given, err := normalizeAPI(api)
 		if err != nil {
-			return Deployment{}, err
+			return Deployment{}, mistypedAPI{err}
 		}
 		d.API = Setting{Value: given, Source: SourceCommandLine}
 	default:
@@ -578,12 +592,17 @@ func normalizeAPI(raw string) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
-// describeAPIError names where a malformed api came from.
+// describeAPIError names where a malformed api came from: the file's path for
+// the file's value, and ErrMistypedAPI for a value the user typed.
 func describeAPIError(err error, api Setting) error {
-	if api.Source == SourceFile {
+	switch api.Source {
+	case SourceFile:
 		return fmt.Errorf("%s: %w", api.From, err)
+	case SourceCommandLine:
+		return mistypedAPI{err}
+	default:
+		return err
 	}
-	return err
 }
 
 // protectedResourceMetadataURL inserts RFC 9728's well-known suffix between the
