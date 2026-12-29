@@ -18,6 +18,12 @@ import (
 // carries, so a command that dumps a trace does not bury the message.
 const maxCommandStderr = 2000
 
+// tokenCommandWaitDelay is how long Token waits, once ctx ends, on whatever
+// still holds the command's output. The context kills only the command itself,
+// and a script that forks, such as a password manager starting gpg, leaves
+// children holding the pipes Run reads until they exit.
+const tokenCommandWaitDelay = 2 * time.Second
+
 // CommandTokenSource returns a token source that runs command, an argv rather
 // than a shell line, for each token it needs. It is for a CLI whose tokens are
 // handed to it by something else on the machine, such as a workload's broker,
@@ -31,8 +37,9 @@ const maxCommandStderr = 2000
 //
 // A command that exits non-zero is a *TokenCommandError carrying its stderr.
 // ClassifySession reports it as SessionUnverified, because no provider stated
-// a refusal. The command runs with the process's environment, and is killed
-// when ctx ends.
+// a refusal. The command runs with the process's environment. It is killed
+// when ctx ends, and Token returns within tokenCommandWaitDelay of that even
+// where a child of the command still holds its output.
 func CommandTokenSource(ctx context.Context, command []string) (oauth2.TokenSource, error) {
 	if len(command) == 0 || command[0] == "" {
 		return nil, errors.New("the token command is empty: name the program to run as its first element")
@@ -76,8 +83,19 @@ func (c *commandSource) Token() (*oauth2.Token, error) {
 	cmd := exec.CommandContext(c.ctx, c.argv[0], c.argv[1:]...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = tokenCommandWaitDelay
 	started := time.Now()
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	// ErrWaitDelay is a zero exit whose children held the pipes past the delay,
+	// so its captured output is still the answer. On any other failure the
+	// context is asked before the error is read. A killed command returns a
+	// signaled exit status, which reads as the command failing rather than as
+	// the deadline.
+	switch {
+	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+	case c.ctx.Err() != nil:
+		return nil, c.fail(fmt.Errorf("it was stopped before it printed a token: %w", c.ctx.Err()), stderr.String())
+	default:
 		return nil, c.fail(err, stderr.String())
 	}
 	var answer tokenResponse
